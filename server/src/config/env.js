@@ -81,7 +81,16 @@ const envSchema = z
   });
 
 export function loadConfig(sourceEnv = process.env) {
-  const parsed = envSchema.safeParse(sourceEnv);
+  const normalizedEnv = { ...sourceEnv };
+  if (
+    (!normalizedEnv.CLIENT_ORIGIN || normalizedEnv.CLIENT_ORIGIN.trim() === '') &&
+    typeof normalizedEnv.RENDER_EXTERNAL_URL === 'string' &&
+    normalizedEnv.RENDER_EXTERNAL_URL.trim() !== ''
+  ) {
+    normalizedEnv.CLIENT_ORIGIN = normalizedEnv.RENDER_EXTERNAL_URL.trim();
+  }
+
+  const parsed = envSchema.safeParse(normalizedEnv);
   if (!parsed.success) {
     const issues = parsed.error.issues
       .map((issue) => `${issue.path.join('.') || 'env'}: ${issue.message}`)

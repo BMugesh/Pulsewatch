@@ -26,6 +26,10 @@
   "devDependencies": {
     "concurrently": "^9.1.2"
   },
+  "optionalDependencies": {
+    "@esbuild/linux-x64": "0.25.12",
+    "@rollup/rollup-linux-x64-gnu": "4.70.2"
+  },
   "config": {
     "mongodbMemoryServer": {
       "version": "7.0.24"

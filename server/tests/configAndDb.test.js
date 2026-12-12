@@ -54,6 +54,16 @@ describe('Phase 0 & 1: Config validation, MongoDB $jsonSchema, and Indexes', () 
       /MONGO_POOL_MIN/
     );
     expect(loadConfig({ ...base, MONGO_TLS: 'true' }).MONGO_TLS).toBe(true);
+    expect(
+      loadConfig({ ...base, RENDER_EXTERNAL_URL: 'https://pulsewatch.onrender.com' }).allowedOrigins
+    ).toEqual(['https://pulsewatch.onrender.com']);
+    expect(
+      loadConfig({
+        ...base,
+        CLIENT_ORIGIN: 'https://custom.example.com',
+        RENDER_EXTERNAL_URL: 'https://pulsewatch.onrender.com',
+      }).allowedOrigins
+    ).toEqual(['https://custom.example.com']);
   });
 
   it('enforces $jsonSchema backstop directly at MongoDB level', async () => {

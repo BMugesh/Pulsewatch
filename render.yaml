@@ -20,6 +20,8 @@ services:
         value: "24.12.0"
       - key: NODE_ENV
         value: production
+      - key: MONGOMS_DISABLE_POSTINSTALL
+        value: "true"
       - key: TRUST_PROXY
         value: "1"
       - key: CSP_REPORT_ONLY
