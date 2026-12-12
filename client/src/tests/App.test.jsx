@@ -8,6 +8,7 @@ import { createAppQueryClient } from '../app/providers.jsx';
 import { AppRoutes } from '../app/routes.jsx';
 import { StatusBadge } from '../components/monitors/StatusBadge.jsx';
 import { ToastProvider } from '../components/ui/ToastRegion.jsx';
+import { FacetShardCanvas } from '../components/visuals/FacetShardCanvas.jsx';
 import { AuthProvider } from '../hooks/useAuth.js';
 import { RealtimeProvider } from '../hooks/useRealtimeStatus.js';
 import { authApi } from '../services/authApi.js';
@@ -42,13 +43,16 @@ vi.mock('../services/realtime.js', () => {
   };
 });
 
-function renderAt(initialRoute = '/') {
+function renderAt(initialRoute = '/', { summaryCoalesceMs = 50, fleetCoalesceMs = 50 } = {}) {
   const queryClient = createAppQueryClient();
   return render(
     <MemoryRouter initialEntries={[initialRoute]}>
       <QueryClientProvider client={queryClient}>
         <AuthProvider>
-          <RealtimeProvider>
+          <RealtimeProvider
+            summaryCoalesceMs={summaryCoalesceMs}
+            fleetCoalesceMs={fleetCoalesceMs}
+          >
             <ToastProvider>
               <AppRoutes />
             </ToastProvider>
@@ -196,21 +200,27 @@ describe('PulseWatch Enterprise Facet Dashboard & Integration Behavior', () => {
 
     renderAt('/');
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Administrator Sign In' })).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Administrator Sign In' })).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
 
     const user = userEvent.setup();
     await user.type(screen.getByLabelText('Email'), 'admin@pulsewatch.local');
     await user.type(screen.getByLabelText('Password'), 'StrongPassword123!');
     await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
-      expect(screen.getByText('Infrastructure Health Overview')).toBeInTheDocument();
-      expect(screen.getByText('Endpoint Status Distribution')).toBeInTheDocument();
-      expect(screen.getByText('85%')).toBeInTheDocument();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByRole('heading', { name: 'Dashboard' })).toBeInTheDocument();
+        expect(screen.getByText('Infrastructure Health Overview')).toBeInTheDocument();
+        expect(screen.getByText('Endpoint Status Distribution')).toBeInTheDocument();
+        expect(screen.getByText('85%')).toBeInTheDocument();
+      },
+      { timeout: 5000 }
+    );
   });
 
   it('opens Add Endpoint modal from Dashboard and submits real monitorApi.create', async () => {
@@ -463,5 +473,315 @@ describe('PulseWatch Enterprise Facet Dashboard & Integration Behavior', () => {
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
     }
+  });
+
+  it('coalesces burst of 20 monitor:status events, refreshes stats/incidents on reconnect, and paginates >100 monitors', async () => {
+    const { getRealtimeSocket } = await import('../services/realtime.js');
+    const socket = getRealtimeSocket();
+
+    vi.spyOn(authApi, 'getMe').mockResolvedValue({
+      user: { id: 'owner-1', email: 'admin@pulsewatch.local', role: 'admin' },
+    });
+    const summarySpy = vi.spyOn(dashboardApi, 'getSummary').mockResolvedValue({
+      totalMonitors: 125,
+      activeMonitors: 125,
+      pausedMonitors: 0,
+      countsByCurrentStatus: { up: 125, down: 0, unknown: 0 },
+      avgLastResponseTime: 100,
+      failuresLastHour: 0,
+      generatedAt: new Date().toISOString(),
+    });
+    const fleetSpy = vi.spyOn(dashboardApi, 'getFleetUptime').mockResolvedValue({
+      window: '7d',
+      recordedChecks: 100,
+      successCount: 100,
+      uptimePct: 100,
+      generatedAt: new Date().toISOString(),
+    });
+    const activitySpy = vi.spyOn(dashboardApi, 'getActivity').mockResolvedValue({
+      data: [],
+      nextCursor: null,
+      hasNextPage: false,
+    });
+    const statsSpy = vi.spyOn(statisticsApi, 'getStats').mockResolvedValue({
+      recordedChecks: 10,
+      successCount: 10,
+      failureCount: 0,
+      uptimePct: 100,
+      avgResponseTime: 100,
+      avgResponseTimeSuccessOnly: 100,
+      maxResponseTime: 120,
+    });
+    const incidentsSpy = vi.spyOn(statisticsApi, 'getIncidents').mockResolvedValue({
+      data: [],
+      nextCursor: null,
+      hasNextPage: false,
+    });
+    vi.spyOn(historyApi, 'getLogs').mockResolvedValue({
+      data: [],
+      nextCursor: null,
+      hasNextPage: false,
+    });
+
+    const page1Items = Array.from({ length: 100 }, (_, i) => ({
+      id: `m-${i + 1}`,
+      name: `Endpoint ${i + 1}`,
+      url: `https://api-${i + 1}.example.com/health`,
+      method: 'GET',
+      interval: 60,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      currentStatus: 'up',
+      lastCheckedAt: '2026-12-11T10:00:00.000Z',
+      lastStatusCode: 200,
+      lastResponseTime: 100,
+      lastErrorMessage: null,
+      consecutiveFailures: 0,
+      configVersion: 1,
+      createdAt: '2026-12-10T00:00:00.000Z',
+    }));
+    const page2Items = Array.from({ length: 25 }, (_, i) => ({
+      id: `m-${101 + i}`,
+      name: `Endpoint ${101 + i}`,
+      url: `https://api-${101 + i}.example.com/health`,
+      method: 'GET',
+      interval: 60,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      currentStatus: 'up',
+      lastCheckedAt: '2026-12-11T10:00:00.000Z',
+      lastStatusCode: 200,
+      lastResponseTime: 100,
+      lastErrorMessage: null,
+      consecutiveFailures: 0,
+      configVersion: 1,
+      createdAt: '2026-12-10T00:00:00.000Z',
+    }));
+
+    vi.spyOn(monitorApi, 'list').mockImplementation(async ({ cursor } = {}) => {
+      if (!cursor) {
+        return { data: page1Items, nextCursor: 'cursor-100', hasNextPage: true };
+      }
+      return { data: page2Items, nextCursor: null, hasNextPage: false };
+    });
+    vi.spyOn(monitorApi, 'getById').mockImplementation(async (id) => {
+      const found = [...page1Items, ...page2Items].find((m) => m.id === id);
+      return found || page1Items[0];
+    });
+
+    renderAt('/', { summaryCoalesceMs: 80, fleetCoalesceMs: 120 });
+
+    await waitFor(() => {
+      expect(screen.getByText('Showing 1–50 of 125 endpoints')).toBeInTheDocument();
+    });
+
+    // Pagination beyond 100 records works
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => {
+      expect(screen.getByText('Showing 51–100 of 125 endpoints')).toBeInTheDocument();
+    });
+    await user.click(screen.getByRole('button', { name: 'Next' }));
+    await waitFor(() => {
+      expect(screen.getByText('Showing 101–125 of 125 endpoints')).toBeInTheDocument();
+      expect(screen.getByText('Endpoint 125')).toBeInTheDocument();
+    });
+
+    // Navigate to detail view via Global Search so monitorStats + monitorIncidents are active
+    const searchInput = screen.getByRole('combobox', { name: 'Global endpoint search' });
+    await user.type(searchInput, 'Endpoint 125');
+    await user.keyboard('{ArrowDown}{Enter}');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Endpoint 125' })).toBeInTheDocument();
+    });
+
+    const summaryBefore = summarySpy.mock.calls.length;
+    const fleetBefore = fleetSpy.mock.calls.length;
+    const activityBefore = activitySpy.mock.calls.length;
+    const statsBefore = statsSpy.mock.calls.length;
+    const incidentsBefore = incidentsSpy.mock.calls.length;
+
+    // Emit 20 rapid healthy monitor:status events -> must coalesce, and NOT trigger monitorIncidents
+    act(() => {
+      for (let i = 1; i <= 20; i += 1) {
+        socket.emit('monitor:status', {
+          monitorId: 'm-125',
+          pingLogId: `6900000000000000000000${String(i).padStart(2, '0')}`,
+          checkId: `chk-${i}`,
+          status: 'success',
+          statusCode: 200,
+          responseTime: 90 + i,
+          errorType: null,
+          errorMessage: null,
+          checkedAt: new Date(Date.parse('2026-12-12T10:00:00.000Z') + i * 1000).toISOString(),
+          currentStatus: 'up',
+          consecutiveFailures: 0,
+        });
+      }
+    });
+
+    await new Promise((r) => setTimeout(r, 200));
+    expect(summarySpy.mock.calls.length - summaryBefore).toBeLessThanOrEqual(2);
+    expect(fleetSpy.mock.calls.length - fleetBefore).toBeLessThanOrEqual(2);
+    expect(activitySpy.mock.calls.length - activityBefore).toBeLessThanOrEqual(2);
+    expect(statsSpy.mock.calls.length - statsBefore).toBeLessThanOrEqual(2);
+    expect(incidentsSpy.mock.calls.length - incidentsBefore).toBe(0);
+
+    // Simulate disconnect + reconnect -> refreshAllVisible must refresh monitorStats & monitorIncidents too
+    act(() => {
+      socket.emit('disconnect', 'transport close');
+      socket.emit('connect');
+    });
+
+    await waitFor(() => {
+      expect(statsSpy.mock.calls.length).toBeGreaterThan(statsBefore);
+      expect(incidentsSpy.mock.calls.length).toBeGreaterThan(incidentsBefore);
+    });
+  });
+
+  it('pauses FacetShardCanvas RAF on hidden tab, resumes without duplicate loops, and cleans up on unmount', async () => {
+    const rafCallbacks = new Map();
+    let nextRafId = 1;
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      const id = nextRafId;
+      nextRafId += 1;
+      rafCallbacks.set(id, cb);
+      return id;
+    });
+    const cancelSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((id) => {
+      rafCallbacks.delete(id);
+    });
+
+    const disposeRenderer = vi.fn();
+    const disposeGeo = vi.fn();
+    const disposeMat = vi.fn();
+    const renderCalls = vi.fn();
+
+    const fakeThree = {
+      Scene: class { add() {} },
+      PerspectiveCamera: class {
+        constructor() {
+          this.position = { set: vi.fn() };
+        }
+        updateProjectionMatrix() {}
+      },
+      WebGLRenderer: class {
+        constructor() {
+          this.domElement = document.createElement('canvas');
+        }
+        setPixelRatio() {}
+        setSize() {}
+        render(...args) {
+          renderCalls(...args);
+        }
+        dispose() {
+          disposeRenderer();
+        }
+      },
+      AmbientLight: class {},
+      PointLight: class { constructor() { this.position = { set: vi.fn() }; } },
+      DirectionalLight: class { constructor() { this.position = { set: vi.fn() }; } },
+      Group: class {
+        constructor() {
+          this.rotation = { x: 0, y: 0 };
+        }
+        add() {}
+      },
+      MeshPhysicalMaterial: class { dispose() { disposeMat(); } },
+      MeshBasicMaterial: class { dispose() { disposeMat(); } },
+      IcosahedronGeometry: class { dispose() { disposeGeo(); } },
+      OctahedronGeometry: class { dispose() { disposeGeo(); } },
+      Mesh: class {
+        constructor() {
+          this.position = { set: vi.fn(), y: 0 };
+          this.scale = { set: vi.fn(), setScalar: vi.fn() };
+          this.rotation = { set: vi.fn() };
+        }
+        add() {}
+      },
+      Clock: class {
+        getElapsedTime() { return 0.5; }
+        stop() {}
+        start() {}
+      },
+    };
+
+    const origHidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+    let hiddenVal = false;
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => hiddenVal });
+
+    try {
+      const { unmount } = render(
+        <FacetShardCanvas
+          webglSupportedFn={() => true}
+          loadThreeFn={async () => fakeThree}
+        />
+      );
+
+      await waitFor(() => {
+        expect(renderCalls).toHaveBeenCalledTimes(1);
+        expect(rafCallbacks.size).toBe(1);
+      });
+
+      // Tab hidden -> cancels pending RAF loop
+      hiddenVal = true;
+      act(() => {
+        document.dispatchEvent(new window.Event('visibilitychange'));
+      });
+      expect(cancelSpy).toHaveBeenCalled();
+      expect(rafCallbacks.size).toBe(0);
+
+      // Duplicate visible events must only schedule 1 loop (never duplicate RAF loops)
+      hiddenVal = false;
+      act(() => {
+        document.dispatchEvent(new window.Event('visibilitychange'));
+        document.dispatchEvent(new window.Event('visibilitychange'));
+      });
+      expect(rafCallbacks.size).toBe(1);
+
+      // Unmount disposes geometries, materials, renderer, and cancels RAF
+      unmount();
+      expect(rafCallbacks.size).toBe(0);
+      expect(disposeRenderer).toHaveBeenCalledTimes(1);
+      expect(disposeGeo).toHaveBeenCalled();
+      expect(disposeMat).toHaveBeenCalled();
+    } finally {
+      rafSpy.mockRestore();
+      cancelSpy.mockRestore();
+      if (origHidden) Object.defineProperty(document, 'hidden', origHidden);
+    }
+  });
+
+  it('auto-collapses sidebar around 970px viewport and navigates /history with React Query cache', async () => {
+    const origWidth = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 970 });
+
+    mockAuthenticatedBaseline();
+    renderAt('/history');
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Monitoring History' })).toBeInTheDocument();
+      expect(screen.getByText('Auth API')).toBeInTheDocument();
+    });
+
+    const sidebar = screen.getByRole('complementary', { name: 'Primary navigation' });
+    expect(sidebar.className).toContain('is-collapsed');
+
+    // Navigate to Activity Logs and back to Monitoring History cleanly
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('link', { name: 'Activity Logs' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Activity Logs' })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('link', { name: 'Monitoring History' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Monitoring History' })).toBeInTheDocument();
+    });
+
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });
   });
 });

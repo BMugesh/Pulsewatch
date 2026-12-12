@@ -6,6 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createApp } from '../src/app.js';
 import { Monitor } from '../src/db/models/Monitor.js';
 import { PingLog } from '../src/db/models/PingLog.js';
+import { Session } from '../src/db/models/Session.js';
 import { User } from '../src/db/models/User.js';
 import { computeCheckId } from '../src/engine/checkId.js';
 import { createBoundedExecutor } from '../src/engine/executor.js';
@@ -478,5 +479,392 @@ describe('Phase 4, 5 & 6: Scheduler, Persistence, Analytics, Incidents, and Sock
       await realtime.close();
       await new Promise((resolve) => httpServer.close(resolve));
     }
+  });
+
+  it('disconnects expired Socket.IO sessions, respects sliding renewal, and revokes other sessions on password change', async () => {
+    const admin = await seedAdmin({ email: 'admin@pulsewatch.local', password: 'StrongPassword123!' });
+
+    let realtime;
+    const broadcasterProxy = {
+      emitMonitorStatus: (o, p) => realtime?.emitMonitorStatus(o, p),
+      emitMonitorLifecycle: (o, e, p) => realtime?.emitMonitorLifecycle(o, e, p),
+      disconnectRevokedSessions: (s, u, k) => realtime?.disconnectRevokedSessions(s, u, k),
+    };
+    const { app } = createApp({ broadcaster: broadcasterProxy, enableScheduler: false });
+    const httpServer = http.createServer(app);
+    realtime = createRealtimeServer(httpServer, { sessionSweepIntervalMs: 0 });
+
+    await new Promise((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+    const port = httpServer.address().port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    try {
+      // Login session 1 (short initial expiresAt) and session 2 (stays open)
+      const agent1 = request.agent(app);
+      const login1 = await agent1
+        .post('/api/auth/login')
+        .set('X-Requested-With', 'PulseWatch')
+        .send({ email: 'admin@pulsewatch.local', password: 'StrongPassword123!' });
+      const cookie1 = login1.headers['set-cookie'][0].split(';')[0];
+
+      const agent2 = request.agent(app);
+      const login2 = await agent2
+        .post('/api/auth/login')
+        .set('X-Requested-With', 'PulseWatch')
+        .send({ email: 'admin@pulsewatch.local', password: 'StrongPassword123!' });
+      const cookie2 = login2.headers['set-cookie'][0].split(';')[0];
+
+      // Shorten session 1's TTL in DB BEFORE connecting? No, connect first with normal TTL,
+      // then test revalidateSessions + per-socket expiry timer with sliding renewal.
+      const socket1 = ioClient(baseUrl, {
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { Cookie: cookie1 },
+      });
+      const socket2 = ioClient(baseUrl, {
+        transports: ['websocket'],
+        reconnection: false,
+        extraHeaders: { Cookie: cookie2 },
+      });
+
+      await Promise.all([
+        new Promise((resolve, reject) => {
+          socket1.once('connect', resolve);
+          socket1.once('connect_error', reject);
+        }),
+        new Promise((resolve, reject) => {
+          socket2.once('connect', resolve);
+          socket2.once('connect_error', reject);
+        }),
+      ]);
+
+      // Password change via agent2 must disconnect socket1 while keeping socket2 connected
+      const socket1DisconnectedOnPwChange = new Promise((resolve) => {
+        socket1.once('disconnect', resolve);
+      });
+      const pwRes = await agent2
+        .post('/api/auth/change-password')
+        .set('X-Requested-With', 'PulseWatch')
+        .send({
+          currentPassword: 'StrongPassword123!',
+          newPassword: 'UpdatedPassword789!',
+        });
+      expect(pwRes.status).toBe(204);
+      await socket1DisconnectedOnPwChange;
+      expect(socket2.connected).toBe(true);
+      socket1.close();
+
+      // Sliding renewal: update remaining session expiresAt in DB to future, verify revalidateSessions keeps socket2 alive
+      const sessions = await Session.find({ userId: admin._id });
+      expect(sessions).toHaveLength(1);
+      const renewedDate = new Date(Date.now() + 60000);
+      await Session.updateOne({ _id: sessions[0]._id }, { $set: { expiresAt: renewedDate } });
+      const sweepAlive = await realtime.revalidateSessions();
+      expect(sweepAlive.disconnected).toBe(0);
+      expect(socket2.connected).toBe(true);
+
+      // Expiration: expire the session in DB -> revalidateSessions disconnects socket2
+      const socket2Expired = new Promise((resolve) => {
+        socket2.once('disconnect', resolve);
+      });
+      await Session.updateOne(
+        { _id: sessions[0]._id },
+        { $set: { expiresAt: new Date(Date.now() - 1000) } }
+      );
+      const sweepExpired = await realtime.revalidateSessions();
+      expect(sweepExpired.disconnected).toBe(1);
+      await socket2Expired;
+      socket2.close();
+    } finally {
+      await realtime.close();
+      await new Promise((resolve) => httpServer.close(resolve));
+    }
+  });
+
+  it('recovers future/overdue monitors accurately on restart and reconciles 300 monitors without N+1 queries', async () => {
+    const admin = await seedAdmin({ email: 'admin@pulsewatch.local', password: 'StrongPassword123!' });
+    const nowMs = Date.parse('2026-12-12T12:00:00.000Z');
+
+    // 1. Future monitor: 3600s interval, checked 60s ago -> due in 3540s
+    const futureMon = await Monitor.create({
+      ownerId: admin._id,
+      name: 'Future Hourly',
+      url: 'https://example.com/hourly',
+      method: 'GET',
+      interval: 3600,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      lastCheckedAt: new Date(nowMs - 60_000),
+      configVersion: 1,
+      deletedAt: null,
+    });
+
+    // 2. Two overdue monitors + 1 paused + 1 soft-deleted
+    const overdue1 = await Monitor.create({
+      ownerId: admin._id,
+      name: 'Overdue 1',
+      url: 'https://example.com/overdue-1',
+      method: 'GET',
+      interval: 60,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      lastCheckedAt: new Date(nowMs - 180_000),
+      configVersion: 1,
+      deletedAt: null,
+    });
+    const overdue2 = await Monitor.create({
+      ownerId: admin._id,
+      name: 'Overdue 2',
+      url: 'https://example.com/overdue-2',
+      method: 'GET',
+      interval: 60,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      lastCheckedAt: new Date(nowMs - 240_000),
+      configVersion: 1,
+      deletedAt: null,
+    });
+    const pausedMon = await Monitor.create({
+      ownerId: admin._id,
+      name: 'Paused',
+      url: 'https://example.com/paused',
+      method: 'GET',
+      interval: 60,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: false,
+      configVersion: 1,
+      deletedAt: null,
+    });
+    const deletedMon = await Monitor.create({
+      ownerId: admin._id,
+      name: 'Deleted',
+      url: 'https://example.com/deleted',
+      method: 'GET',
+      interval: 60,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      configVersion: 1,
+      deletedAt: new Date(nowMs - 10_000),
+    });
+
+    const scheduler = createScheduler({
+      executor: { enqueue: vi.fn(), abortMonitor: vi.fn(), shutdown: vi.fn(), resetForRestart: vi.fn() },
+      persistenceWriter: { persistCheckOutcome: vi.fn() },
+      nowFn: () => nowMs,
+      rngFn: () => 0,
+      reconcileIntervalMs: 0,
+    });
+
+    await scheduler.start();
+    expect(scheduler.getScheduledCount()).toBe(3);
+    expect(scheduler.getEntry(pausedMon._id)).toBeNull();
+    expect(scheduler.getEntry(deletedMon._id)).toBeNull();
+
+    // Future check phase preserved exactly
+    expect(scheduler.getEntry(futureMon._id).nextSlotMs).toBe(nowMs - 60_000 + 3600_000);
+    // Overdue monitors staggered cleanly across [now, now + 60s]
+    expect(scheduler.getEntry(overdue1._id).nextSlotMs).toBe(nowMs);
+    expect(scheduler.getEntry(overdue2._id).nextSlotMs).toBe(nowMs + 30_000);
+
+    // Duplicate registration prevention via ensureMonitorScheduled
+    const prevSlot = scheduler.getEntry(futureMon._id).nextSlotMs;
+    scheduler.ensureMonitorScheduled(futureMon.toObject());
+    expect(scheduler.getEntry(futureMon._id).nextSlotMs).toBe(prevSlot);
+
+    // Config change during recovery updates snapshot & reschedules
+    await Monitor.updateOne(
+      { _id: overdue1._id },
+      { $set: { url: 'https://example.com/overdue-1-v2', configVersion: 2 } }
+    );
+    await scheduler.reconcileWithDatabase();
+    expect(scheduler.getEntry(overdue1._id).snapshot.configVersion).toBe(2);
+    await scheduler.stop(50);
+
+    // Batching test across 300 monitors: zero sequential PingLog.findOne calls
+    const bulkMonitors = [];
+    for (let i = 0; i < 300; i += 1) {
+      bulkMonitors.push({
+        ownerId: admin._id,
+        name: `Bulk ${i}`,
+        url: `https://bulk.example.com/${i}`,
+        method: 'GET',
+        interval: 60,
+        timeout: 5000,
+        expectedStatus: 200,
+        isActive: true,
+        configVersion: 1,
+        deletedAt: null,
+      });
+    }
+    await Monitor.insertMany(bulkMonitors);
+
+    const findOneSpy = vi.spyOn(PingLog, 'findOne');
+    const aggregateSpy = vi.spyOn(PingLog, 'aggregate');
+    const bulkScheduler = createScheduler({
+      executor: { enqueue: vi.fn(), abortMonitor: vi.fn(), shutdown: vi.fn(), resetForRestart: vi.fn() },
+      persistenceWriter: { persistCheckOutcome: vi.fn() },
+      nowFn: () => nowMs,
+      reconcileIntervalMs: 0,
+    });
+    try {
+      await bulkScheduler.reconcileWithDatabase();
+      expect(bulkScheduler.getScheduledCount()).toBe(303);
+      expect(findOneSpy).not.toHaveBeenCalled();
+      expect(aggregateSpy.mock.calls.length).toBeLessThanOrEqual(2);
+    } finally {
+      findOneSpy.mockRestore();
+      aggregateSpy.mockRestore();
+      await bulkScheduler.stop(50);
+    }
+  });
+
+  it('rejects stale configVersion Monitor cache writes while preserving valid PingLog history', async () => {
+    const ownerId = new mongoose.Types.ObjectId();
+    const monitor = await Monitor.create({
+      ownerId,
+      name: 'Race Guard',
+      url: 'https://example.com/v1',
+      method: 'GET',
+      interval: 60,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      currentStatus: 'unknown',
+      consecutiveFailures: 0,
+      configVersion: 1,
+      deletedAt: null,
+    });
+    const oldSnapshot = monitor.toObject();
+
+    // Monitor edited concurrently -> configVersion becomes 2 and a newer check (v2) already persisted
+    const newCheckedAt = new Date('2026-12-12T10:01:00.000Z');
+    await Monitor.updateOne(
+      { _id: monitor._id },
+      {
+        $set: {
+          url: 'https://example.com/v2',
+          configVersion: 2,
+          currentStatus: 'up',
+          lastCheckedAt: newCheckedAt,
+          lastStatusCode: 200,
+          consecutiveFailures: 0,
+        },
+      }
+    );
+
+    const broadcasts = [];
+    const writer = createPersistenceWriter({
+      broadcaster: {
+        emitMonitorStatus: (oid, payload) => broadcasts.push({ oid, payload }),
+      },
+      sleepFn: () => Promise.resolve(),
+    });
+
+    // Old v1 check completes after v2 edit (even with a slightly later wall timestamp)
+    const staleResult = await writer.persistCheckOutcome({
+      monitorSnapshot: oldSnapshot,
+      intendedSlotMs: Date.parse('2026-12-12T10:00:00.000Z'),
+      outcome: {
+        status: 'failure',
+        statusCode: 502,
+        responseTime: 300,
+        errorType: 'status_mismatch',
+        errorMessage: 'Expected 200, got 502',
+        checkedAt: new Date('2026-12-12T10:01:05.000Z'),
+      },
+    });
+
+    expect(staleResult.persisted).toBe(true);
+    expect(staleResult.staleConfig).toBe(true);
+    expect(broadcasts).toHaveLength(0);
+
+    // Valid historical PingLog for v1 is preserved
+    const logs = await PingLog.find({ monitorId: monitor._id }).lean();
+    expect(logs).toHaveLength(1);
+    expect(logs[0].configVersion).toBe(1);
+
+    // Newer v2 Monitor cache state was NOT overwritten
+    const latestDoc = await Monitor.findById(monitor._id).lean();
+    expect(latestDoc.configVersion).toBe(2);
+    expect(latestDoc.currentStatus).toBe('up');
+    expect(latestDoc.lastStatusCode).toBe(200);
+    expect(latestDoc.consecutiveFailures).toBe(0);
+  });
+
+  it('streams 12,000+ PingLogs in getMonitorIncidents with exact boundaries and cursor pagination', async () => {
+    const admin = await seedAdmin({ email: 'admin@pulsewatch.local', password: 'StrongPassword123!' });
+    const monitor = await Monitor.create({
+      ownerId: admin._id,
+      name: 'High Volume',
+      url: 'https://example.com/high-vol',
+      method: 'GET',
+      interval: 10,
+      timeout: 5000,
+      expectedStatus: 200,
+      isActive: true,
+      configVersion: 1,
+    });
+
+    const totalLogs = 12000;
+    const baseMs = Date.now() - totalLogs * 10_000;
+    const docs = [];
+    // Create 3 distinct incidents across 12,000 logs:
+    // Incident 1 (truncated at start): indices 0..1
+    // Incident 2 (resolved): indices 4000..4002
+    // Incident 3 (ongoing at tail): indices 11998..11999
+    for (let i = 0; i < totalLogs; i += 1) {
+      const isFailure =
+        i <= 1 ||
+        (i >= 4000 && i <= 4002) ||
+        i >= 11998;
+      const checkedAt = new Date(baseMs + i * 10_000);
+      docs.push({
+        monitorId: monitor._id,
+        ownerId: admin._id,
+        checkId: computeCheckId(monitor._id, 1, checkedAt),
+        status: isFailure ? 'failure' : 'success',
+        statusCode: isFailure ? 503 : 200,
+        responseTime: isFailure ? 400 : 35,
+        errorType: isFailure ? 'status_mismatch' : null,
+        errorMessage: isFailure ? '503' : null,
+        checkedAt,
+        metadata: null,
+        configVersion: 1,
+      });
+    }
+    await PingLog.insertMany(docs, { ordered: false });
+
+    const analytics = createAnalyticsService();
+    const page1 = await analytics.getMonitorIncidents(admin._id, monitor._id.toString(), {
+      limit: 2,
+    });
+    expect(page1.data).toHaveLength(2);
+    expect(page1.hasNextPage).toBe(true);
+    expect(page1.nextCursor).toBeTruthy();
+
+    // Newest incident (ongoing at tail)
+    expect(page1.data[0].ongoing).toBe(true);
+    expect(page1.data[0].failureCount).toBe(2);
+    expect(page1.data[0].truncatedAtStart).toBe(false);
+
+    // Middle incident (resolved)
+    expect(page1.data[1].ongoing).toBe(false);
+    expect(page1.data[1].failureCount).toBe(3);
+    expect(page1.data[1].truncatedAtStart).toBe(false);
+
+    const page2 = await analytics.getMonitorIncidents(admin._id, monitor._id.toString(), {
+      limit: 2,
+      cursor: page1.nextCursor,
+    });
+    expect(page2.data).toHaveLength(1);
+    expect(page2.hasNextPage).toBe(false);
+    expect(page2.data[0].ongoing).toBe(false);
+    expect(page2.data[0].failureCount).toBe(2);
+    expect(page2.data[0].truncatedAtStart).toBe(true);
   });
 });

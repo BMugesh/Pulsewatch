@@ -2,11 +2,49 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { monitorApi } from '../services/monitorApi.js';
 import { useAuth } from './useAuth.js';
 
+const MAX_AUTO_PAGES = 10;
+
+async function fetchAllMonitorPages(filters = {}, { signal } = {}) {
+  const allItems = [];
+  let cursor = undefined;
+  let pages = 0;
+  let lastPage = null;
+
+  do {
+    if (signal?.aborted) break;
+    const page = await monitorApi.list(
+      { ...filters, limit: 100, cursor },
+      { signal }
+    );
+    lastPage = page;
+    if (Array.isArray(page?.data)) {
+      allItems.push(...page.data);
+    }
+    pages += 1;
+    cursor = page?.hasNextPage && page?.nextCursor ? page.nextCursor : undefined;
+  } while (cursor && pages < MAX_AUTO_PAGES);
+
+  return {
+    data: allItems,
+    nextCursor: lastPage?.nextCursor || null,
+    hasNextPage: Boolean(cursor),
+  };
+}
+
 export function useMonitorsList(filters = {}) {
   const { ownerId, isAuthenticated } = useAuth();
   return useQuery({
     queryKey: ['monitors', ownerId, filters],
     queryFn: ({ signal }) => monitorApi.list(filters, { signal }),
+    enabled: Boolean(isAuthenticated && ownerId),
+  });
+}
+
+export function useAllMonitors(filters = {}) {
+  const { ownerId, isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: ['monitors', ownerId, 'all', filters],
+    queryFn: ({ signal }) => fetchAllMonitorPages(filters, { signal }),
     enabled: Boolean(isAuthenticated && ownerId),
   });
 }

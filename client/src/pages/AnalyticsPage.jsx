@@ -13,7 +13,7 @@ import { useActivity } from '../hooks/useActivity.js';
 import { useFleetUptime } from '../hooks/useFleetUptime.js';
 import { useMonitorIncidents } from '../hooks/useIncidents.js';
 import { useMonitorLogs } from '../hooks/useMonitorLogs.js';
-import { useMonitorsList } from '../hooks/useMonitors.js';
+import { useAllMonitors } from '../hooks/useMonitors.js';
 import { useMonitorStats } from '../hooks/useMonitorStats.js';
 import { formatResponseTime } from '../utils/duration.js';
 
@@ -21,7 +21,7 @@ export function AnalyticsPage() {
   const [windowRange, setWindowRange] = useState('7d');
   const [selectedMonitorId, setSelectedMonitorId] = useState('');
 
-  const monitorsQuery = useMonitorsList({ limit: 100 });
+  const monitorsQuery = useAllMonitors();
   const fleetQuery = useFleetUptime(windowRange);
   const activityQuery = useActivity({ limit: 200 });
 

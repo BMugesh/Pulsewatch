@@ -4,7 +4,44 @@
   }
 }
 
+@media (max-width: 1120px) {
+  .pw-hide-tablet {
+    display: none;
+  }
+
+  .pw-show-tablet-inline {
+    display: inline-flex;
+  }
+
+  .pw-table th,
+  .pw-table td {
+    padding: 9px 10px;
+  }
+
+  .pw-endpoint-url {
+    max-width: 220px !important;
+  }
+
+  .pw-main {
+    padding: 20px 18px;
+  }
+}
+
+@media (max-width: 860px) {
+  .pw-hide-narrow {
+    display: none;
+  }
+
+  .pw-endpoint-url {
+    max-width: 170px !important;
+  }
+}
+
 @media (max-width: 1023px) {
+  .pw-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .pw-analytics-grid,
   .pw-two-col,
   .pw-login-shell {
@@ -51,6 +88,25 @@
     z-index: 120;
   }
 
+  .pw-sidebar.is-collapsed {
+    width: var(--pw-sidebar-width);
+  }
+
+  .pw-sidebar.is-collapsed .pw-nav-group-label {
+    display: block;
+  }
+
+  .pw-sidebar.is-collapsed .pw-nav-text,
+  .pw-sidebar.is-collapsed .pw-brand-name,
+  .pw-sidebar.is-collapsed .pw-sidebar-footer-text {
+    display: inline;
+  }
+
+  .pw-sidebar.is-collapsed .pw-nav-link {
+    justify-content: flex-start;
+    padding: 8px 10px;
+  }
+
   .pw-sidebar.is-mobile-open {
     transform: translateX(0);
   }
@@ -93,6 +149,46 @@
   }
 }
 
+@media (max-width: 600px) {
+  .pw-table-wrap {
+    overflow-x: visible;
+  }
+
+  .pw-table,
+  .pw-table tbody,
+  .pw-table tr,
+  .pw-table td {
+    display: block;
+    width: 100%;
+  }
+
+  .pw-table thead {
+    display: none;
+  }
+
+  .pw-table tbody tr {
+    padding: 12px;
+    border-bottom: 1px solid var(--pw-border);
+  }
+
+  .pw-table tbody tr:last-child {
+    border-bottom: none;
+  }
+
+  .pw-table td {
+    padding: 4px 0;
+    border-bottom: none;
+  }
+
+  .pw-table td.pw-hide-tablet {
+    display: none;
+  }
+
+  .pw-endpoint-url {
+    max-width: 100% !important;
+  }
+}
+
 @media (max-width: 479px) {
   .pw-kpi-grid {
     grid-template-columns: minmax(0, 1fr);
@@ -100,6 +196,10 @@
 
   .pw-breadcrumb > :not(.pw-breadcrumb-current) {
     display: none;
+  }
+
+  .pw-header .pw-btn-sm {
+    padding: 4px 8px;
   }
 
   .pw-login-hero {

@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
@@ -9,6 +10,77 @@ const serverEnvPath = path.resolve(__dirname, '../../.env');
 
 dotenv.config({ path: rootEnvPath, quiet: true });
 dotenv.config({ path: serverEnvPath, quiet: true });
+
+const LOCAL_HOSTNAMES = new Set([
+  'localhost',
+  'localhost.localdomain',
+  '127.0.0.1',
+  '0.0.0.0',
+  '::1',
+  '[::1]',
+]);
+
+const WEAK_SECRET_SUBSTRINGS = [
+  'replace-with',
+  'changeme',
+  'change-me',
+  'default-secret',
+  'test-session-secret',
+  'example-secret',
+];
+
+function isLoopbackOrLocalHost(hostname) {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (LOCAL_HOSTNAMES.has(normalized) || normalized.endsWith('.localhost')) {
+    return true;
+  }
+  return net.isIP(normalized) !== 0;
+}
+
+function isStrongProductionSecret(secret) {
+  if (typeof secret !== 'string' || secret.length < 64) {
+    return { valid: false, reason: 'SESSION_SECRET must be at least 64 characters in production' };
+  }
+  const lower = secret.toLowerCase();
+  if (WEAK_SECRET_SUBSTRINGS.some((marker) => lower.includes(marker))) {
+    return { valid: false, reason: 'SESSION_SECRET must not use placeholder or default text in production' };
+  }
+  if (/^(.{1,8})\1+$/.test(secret)) {
+    return { valid: false, reason: 'SESSION_SECRET must not be a repeated pattern in production' };
+  }
+  if (new Set(secret).size < 10) {
+    return {
+      valid: false,
+      reason: 'SESSION_SECRET lacks sufficient character diversity for production',
+    };
+  }
+  return { valid: true };
+}
+
+function parseStrictOrigin(rawOrigin, { requireHttps = false, rejectLocal = false } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(rawOrigin);
+  } catch {
+    throw new Error(`Invalid origin format: ${rawOrigin}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Origin must not contain embedded credentials');
+  }
+  if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '' || parsed.origin !== rawOrigin) {
+    throw new Error(`Origin must be a canonical scheme://host[:port] without path or trailing slash: ${rawOrigin}`);
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error(`Unsupported origin protocol: ${parsed.protocol}`);
+  }
+  if (requireHttps && parsed.protocol !== 'https:') {
+    throw new Error(`Origin must use https:// in production: ${rawOrigin}`);
+  }
+  if (rejectLocal && isLoopbackOrLocalHost(parsed.hostname)) {
+    throw new Error(`Localhost or IP-literal origins are not permitted in production: ${rawOrigin}`);
+  }
+  return parsed;
+}
 
 const booleanFlagSchema = z
   .union([z.boolean(), z.string()])
@@ -41,7 +113,7 @@ const envSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(5000),
-    CLIENT_ORIGIN: z.string().trim().min(1).default('http://localhost:5173'),
+    CLIENT_ORIGIN: z.string().trim().min(1, 'CLIENT_ORIGIN is required'),
     TRUST_PROXY: trustProxySchema,
     CSP_REPORT_ONLY: booleanFlagSchema.default(false),
     MONGODB_URI: z.string().trim().min(1, 'MONGODB_URI is required'),
@@ -64,12 +136,15 @@ const envSchema = z
     MONGO_HEARTBEAT_FREQUENCY_MS: z.coerce.number().int().min(1000).max(60000).default(10000),
   })
   .superRefine((data, ctx) => {
-    if (data.NODE_ENV === 'production' && data.SESSION_SECRET.length < 32) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['SESSION_SECRET'],
-        message: 'SESSION_SECRET must be at least 32 characters in production',
-      });
+    if (data.NODE_ENV === 'production') {
+      const secretCheck = isStrongProductionSecret(data.SESSION_SECRET);
+      if (!secretCheck.valid) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SESSION_SECRET'],
+          message: secretCheck.reason,
+        });
+      }
     }
     if (data.MONGO_POOL_MIN > data.MONGO_POOL_MAX) {
       ctx.addIssue({
@@ -82,12 +157,29 @@ const envSchema = z
 
 export function loadConfig(sourceEnv = process.env) {
   const normalizedEnv = { ...sourceEnv };
-  if (
-    (!normalizedEnv.CLIENT_ORIGIN || normalizedEnv.CLIENT_ORIGIN.trim() === '') &&
-    typeof normalizedEnv.RENDER_EXTERNAL_URL === 'string' &&
-    normalizedEnv.RENDER_EXTERNAL_URL.trim() !== ''
-  ) {
-    normalizedEnv.CLIENT_ORIGIN = normalizedEnv.RENDER_EXTERNAL_URL.trim();
+  const nodeEnv = normalizedEnv.NODE_ENV || 'development';
+  const hasExplicitClientOrigin =
+    typeof normalizedEnv.CLIENT_ORIGIN === 'string' && normalizedEnv.CLIENT_ORIGIN.trim() !== '';
+
+  if (!hasExplicitClientOrigin) {
+    if (
+      typeof normalizedEnv.RENDER_EXTERNAL_URL === 'string' &&
+      normalizedEnv.RENDER_EXTERNAL_URL.trim() !== ''
+    ) {
+      const candidate = normalizedEnv.RENDER_EXTERNAL_URL.trim();
+      const parsedRenderUrl = parseStrictOrigin(candidate, {
+        requireHttps: nodeEnv === 'production',
+        rejectLocal: nodeEnv === 'production',
+      });
+      if (!parsedRenderUrl.hostname.toLowerCase().endsWith('.onrender.com')) {
+        throw new Error(
+          'Invalid server configuration: RENDER_EXTERNAL_URL fallback only accepts *.onrender.com; set explicit CLIENT_ORIGIN instead'
+        );
+      }
+      normalizedEnv.CLIENT_ORIGIN = parsedRenderUrl.origin;
+    } else if (nodeEnv !== 'production') {
+      normalizedEnv.CLIENT_ORIGIN = 'http://localhost:5173';
+    }
   }
 
   const parsed = envSchema.safeParse(normalizedEnv);
@@ -108,6 +200,17 @@ export function loadConfig(sourceEnv = process.env) {
   }
   if (allowedOrigins.includes('*')) {
     throw new Error('Invalid server configuration: wildcard CLIENT_ORIGIN is not permitted');
+  }
+
+  for (const origin of allowedOrigins) {
+    try {
+      parseStrictOrigin(origin, {
+        requireHttps: data.NODE_ENV === 'production',
+        rejectLocal: data.NODE_ENV === 'production',
+      });
+    } catch (err) {
+      throw new Error(`Invalid server configuration: ${err.message}`);
+    }
   }
 
   return {

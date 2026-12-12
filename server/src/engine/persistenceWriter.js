@@ -119,8 +119,9 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
       return { persisted: false, duplicate: false, error: err, checkId };
     }
 
-    // Step 3: Recency-guarded atomic Monitor cache update
+    // Step 3: Recency- and configVersion-guarded atomic Monitor cache update
     let updatedMonitor = null;
+    let staleConfigVersion = false;
     try {
       const latestMonitor = await Monitor.findOne({
         _id: monitorId,
@@ -128,29 +129,49 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
       }).lean();
 
       if (latestMonitor) {
-        const isMoreRecent =
-          !latestMonitor.lastCheckedAt || latestMonitor.lastCheckedAt <= checkedAt;
+        if (latestMonitor.configVersion !== configVersion) {
+          staleConfigVersion = true;
+          logger.info('check.stale_config_cache_skipped', {
+            monitorId: monitorId.toString(),
+            checkId,
+            snapshotConfigVersion: configVersion,
+            currentConfigVersion: latestMonitor.configVersion,
+          });
+        } else {
+          const isMoreRecent =
+            !latestMonitor.lastCheckedAt || latestMonitor.lastCheckedAt <= checkedAt;
 
-        if (isMoreRecent) {
-          const nextState = computeNextMonitorState(latestMonitor, outcome);
-          updatedMonitor = await Monitor.findOneAndUpdate(
-            {
-              _id: monitorId,
-              deletedAt: null,
-              $or: [{ lastCheckedAt: null }, { lastCheckedAt: { $lte: checkedAt } }],
-            },
-            {
-              $set: {
-                currentStatus: nextState.currentStatus,
-                lastCheckedAt: checkedAt,
-                lastStatusCode: pingLogDoc.statusCode,
-                lastResponseTime: pingLogDoc.responseTime,
-                lastErrorMessage: pingLogDoc.errorMessage,
-                consecutiveFailures: nextState.consecutiveFailures,
+          if (isMoreRecent) {
+            const nextState = computeNextMonitorState(latestMonitor, outcome);
+            updatedMonitor = await Monitor.findOneAndUpdate(
+              {
+                _id: monitorId,
+                deletedAt: null,
+                configVersion,
+                $or: [{ lastCheckedAt: null }, { lastCheckedAt: { $lte: checkedAt } }],
               },
-            },
-            { returnDocument: 'after', lean: true }
-          );
+              {
+                $set: {
+                  currentStatus: nextState.currentStatus,
+                  lastCheckedAt: checkedAt,
+                  lastStatusCode: pingLogDoc.statusCode,
+                  lastResponseTime: pingLogDoc.responseTime,
+                  lastErrorMessage: pingLogDoc.errorMessage,
+                  consecutiveFailures: nextState.consecutiveFailures,
+                },
+              },
+              { returnDocument: 'after', lean: true }
+            );
+            if (!updatedMonitor) {
+              // Concurrent config edit or newer check won the atomic filter
+              const currentDoc = await Monitor.findOne({ _id: monitorId, deletedAt: null })
+                .select('configVersion')
+                .lean();
+              if (currentDoc && currentDoc.configVersion !== configVersion) {
+                staleConfigVersion = true;
+              }
+            }
+          }
         }
       }
     } catch (err) {
@@ -165,7 +186,7 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
     const effectiveCurrentStatus =
       updatedMonitor?.currentStatus || monitorSnapshot.currentStatus || 'unknown';
 
-    if (broadcaster) {
+    if (broadcaster && !staleConfigVersion) {
       try {
         broadcaster.emitMonitorStatus(ownerId.toString(), {
           monitorId: monitorId.toString(),
@@ -192,6 +213,7 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
     return {
       persisted: true,
       duplicate: false,
+      staleConfig: staleConfigVersion,
       pingLogId: pingLogId.toString(),
       checkId,
       currentStatus: effectiveCurrentStatus,

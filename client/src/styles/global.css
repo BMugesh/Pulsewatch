@@ -212,6 +212,11 @@ a:hover {
   justify-content: center;
 }
 
+.pw-sidebar.is-collapsed .pw-sidebar-brand {
+  padding: 0 8px;
+  gap: 4px;
+}
+
 .pw-sidebar.is-collapsed .pw-nav-group-label,
 .pw-sidebar.is-collapsed .pw-nav-text,
 .pw-sidebar.is-collapsed .pw-brand-name,
@@ -291,6 +296,19 @@ a:hover {
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
+  min-width: 0;
+}
+
+.pw-user-email {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+}
+
+.pw-show-tablet-inline {
+  display: none;
 }
 
 .pw-global-search-wrap {
@@ -543,6 +561,7 @@ a:hover {
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
   transition: background-color var(--pw-transition), border-color var(--pw-transition), transform var(--pw-transition);
 }
 

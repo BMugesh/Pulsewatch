@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../middleware/auth.js';
 
-export function createDashboardRouter({ analyticsService }) {
+export function createDashboardRouter({ analyticsService, getOperationalMetricsFn = null }) {
   const router = Router();
   router.use(requireAuth);
 
@@ -21,6 +21,18 @@ export function createDashboardRouter({ analyticsService }) {
         req.query
       );
       res.status(200).json(fleetUptime);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/diagnostics', (_req, res, next) => {
+    try {
+      if (!getOperationalMetricsFn) {
+        res.status(200).json({ status: 'unavailable' });
+        return;
+      }
+      res.status(200).json(getOperationalMetricsFn());
     } catch (err) {
       next(err);
     }

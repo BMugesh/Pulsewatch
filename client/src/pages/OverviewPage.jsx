@@ -21,8 +21,8 @@ import { useActivity } from '../hooks/useActivity.js';
 import { useDashboardSummary } from '../hooks/useDashboardSummary.js';
 import { useFleetUptime } from '../hooks/useFleetUptime.js';
 import {
+  useAllMonitors,
   useDeleteMonitor,
-  useMonitorsList,
   useToggleMonitorActive,
 } from '../hooks/useMonitors.js';
 import { useRealtimeStatus } from '../hooks/useRealtimeStatus.js';
@@ -35,13 +35,15 @@ export function OverviewPage() {
   const [editTarget, setEditTarget] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [togglingId, setTogglingId] = useState(null);
+  const [tablePage, setTablePage] = useState(1);
+  const PAGE_SIZE = 50;
 
   const { refreshAllVisible } = useRealtimeStatus();
   const { addToast } = useToast();
 
   const summaryQuery = useDashboardSummary();
   const fleetQuery = useFleetUptime(fleetWindow);
-  const monitorsQuery = useMonitorsList({ limit: 100 });
+  const monitorsQuery = useAllMonitors();
   const activityQuery = useActivity({ limit: 60 });
 
   const toggleMutation = useToggleMonitorActive();
@@ -65,6 +67,13 @@ export function OverviewPage() {
       );
     });
   }, [monitors, searchQuery, statusFilter]);
+
+  const totalTablePages = Math.max(1, Math.ceil(filteredMonitors.length / PAGE_SIZE));
+  const safeTablePage = Math.min(tablePage, totalTablePages);
+  const pagedMonitors = useMemo(() => {
+    const start = (safeTablePage - 1) * PAGE_SIZE;
+    return filteredMonitors.slice(start, start + PAGE_SIZE);
+  }, [filteredMonitors, safeTablePage]);
 
   const handleToggleActive = async (monitor) => {
     setTogglingId(monitor.id);
@@ -250,13 +259,48 @@ export function OverviewPage() {
             }
           />
         ) : (
-          <EndpointTable
-            monitors={filteredMonitors}
-            onToggleActive={handleToggleActive}
-            onRequestDelete={setDeleteTarget}
-            onEditMonitor={setEditTarget}
-            togglingId={togglingId}
-          />
+          <>
+            <EndpointTable
+              monitors={pagedMonitors}
+              onToggleActive={handleToggleActive}
+              onRequestDelete={setDeleteTarget}
+              onEditMonitor={setEditTarget}
+              togglingId={togglingId}
+            />
+            {totalTablePages > 1 ? (
+              <div
+                className="pw-actions-row"
+                style={{ marginTop: 14, justifyContent: 'space-between' }}
+              >
+                <span className="pw-help">
+                  Showing {(safeTablePage - 1) * PAGE_SIZE + 1}–
+                  {Math.min(safeTablePage * PAGE_SIZE, filteredMonitors.length)} of{' '}
+                  {filteredMonitors.length} endpoints
+                </span>
+                <div className="pw-actions-row">
+                  <button
+                    type="button"
+                    className="pw-btn pw-btn-sm"
+                    disabled={safeTablePage <= 1}
+                    onClick={() => setTablePage((p) => Math.max(1, p - 1))}
+                  >
+                    Previous
+                  </button>
+                  <span className="pw-help">
+                    Page {safeTablePage} of {totalTablePages}
+                  </span>
+                  <button
+                    type="button"
+                    className="pw-btn pw-btn-sm"
+                    disabled={safeTablePage >= totalTablePages}
+                    onClick={() => setTablePage((p) => Math.min(totalTablePages, p + 1))}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </>
         )}
       </GlassCard>
 

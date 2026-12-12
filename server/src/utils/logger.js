@@ -8,16 +8,30 @@ const REDACTED_KEYS = new Set([
   'token',
   'sessionid',
   'cookie',
+  'set-cookie',
   'authorization',
+  'x-api-key',
   'mongodb_uri',
   'uri',
+  'body',
+  'reqbody',
+  'requestbody',
 ]);
 
 function redactConnectionSecrets(text) {
-  return String(text).replace(
-    /(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi,
-    '$1[REDACTED]:[REDACTED]@'
-  );
+  return String(text)
+    .replace(
+      /(mongodb(?:\+srv)?:\/\/)([^:@\s]+):([^@\s]+)@/gi,
+      '$1[REDACTED]:[REDACTED]@'
+    )
+    .replace(/\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*/gi, '$1[REDACTED]')
+    .replace(/(pw_session=)([^;\s]+)/gi, '$1[REDACTED]');
+}
+
+function sanitizeErrorStack(stack) {
+  if (!stack) return undefined;
+  const redacted = redactConnectionSecrets(stack);
+  return redacted.length > 2000 ? `${redacted.slice(0, 1997)}...` : redacted;
 }
 
 function sanitizeLogValue(value, depth = 0) {
@@ -25,10 +39,18 @@ function sanitizeLogValue(value, depth = 0) {
   if (depth > 4) return '[truncated]';
 
   if (value instanceof Error) {
-    return {
+    const out = {
       name: value.name,
       message: redactConnectionSecrets(value.message || ''),
     };
+    if (value.code !== undefined && value.code !== null) {
+      out.code = value.code;
+    }
+    const stack = sanitizeErrorStack(value.stack);
+    if (stack) {
+      out.stack = stack;
+    }
+    return out;
   }
 
   if (Array.isArray(value)) {

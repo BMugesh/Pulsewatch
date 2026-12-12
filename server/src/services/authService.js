@@ -43,60 +43,91 @@ export async function loginWithPassword({ email, password }) {
 
   const passwordValid = await bcrypt.compare(password, user.passwordHash);
   if (!passwordValid) {
-    const nextFailCount = (user.failedLoginCount || 0) + 1;
-    const isNowLocked = nextFailCount >= AUTH_POLICY.LOCKOUT_THRESHOLD;
-    const lockedUntil = isNowLocked ? new Date(now.getTime() + AUTH_POLICY.LOCKOUT_DURATION_MS) : null;
-
-    await User.updateOne(
+    const failNow = new Date();
+    const incremented = await User.findOneAndUpdate(
       { _id: user._id },
       {
-        $set: {
-          failedLoginCount: nextFailCount,
-          lockedUntil,
-          updatedAt: now,
-        },
-      }
+        $inc: { failedLoginCount: 1 },
+        $set: { updatedAt: failNow },
+      },
+      { returnDocument: 'after', lean: true }
     );
+
+    const failCount = incremented?.failedLoginCount ?? (user.failedLoginCount || 0) + 1;
+    const isNowLocked = failCount >= AUTH_POLICY.LOCKOUT_THRESHOLD;
+    let effectiveLockedUntil = incremented?.lockedUntil || null;
+
+    if (isNowLocked) {
+      const candidateLockUntil = new Date(failNow.getTime() + AUTH_POLICY.LOCKOUT_DURATION_MS);
+      const lockedDoc = await User.findOneAndUpdate(
+        {
+          _id: user._id,
+          failedLoginCount: { $gte: AUTH_POLICY.LOCKOUT_THRESHOLD },
+          $or: [{ lockedUntil: null }, { lockedUntil: { $lte: failNow } }],
+        },
+        {
+          $set: { lockedUntil: candidateLockUntil, updatedAt: failNow },
+        },
+        { returnDocument: 'after', lean: true }
+      );
+      effectiveLockedUntil = lockedDoc?.lockedUntil || effectiveLockedUntil || candidateLockUntil;
+    }
 
     logger.warn('auth.login.failed', {
       userId: user._id.toString(),
-      failedLoginCount: nextFailCount,
+      failedLoginCount: failCount,
       locked: isNowLocked,
     });
 
     if (isNowLocked) {
+      const remainingSeconds = Math.max(
+        1,
+        Math.ceil((new Date(effectiveLockedUntil).getTime() - failNow.getTime()) / 1000)
+      );
       throw lockedError(
         'Account temporarily locked due to failed login attempts',
-        Math.ceil(AUTH_POLICY.LOCKOUT_DURATION_MS / 1000)
+        remainingSeconds
       );
     }
     throw unauthorizedError('Invalid email or password');
   }
 
-  if (user.failedLoginCount > 0 || user.lockedUntil !== null) {
-    await User.updateOne(
-      { _id: user._id },
-      {
-        $set: {
-          failedLoginCount: 0,
-          lockedUntil: null,
-          updatedAt: now,
-        },
-      }
-    );
+  const loginNow = new Date();
+  const clearedLock = await User.findOneAndUpdate(
+    {
+      _id: user._id,
+      $or: [{ lockedUntil: null }, { lockedUntil: { $lte: loginNow } }],
+    },
+    {
+      $set: {
+        failedLoginCount: 0,
+        lockedUntil: null,
+        updatedAt: loginNow,
+      },
+    },
+    { returnDocument: 'after', lean: true }
+  );
+
+  if (!clearedLock) {
+    const fresh = await User.findById(user._id).select('lockedUntil').lean();
+    const remainingSeconds = fresh?.lockedUntil
+      ? Math.max(1, Math.ceil((fresh.lockedUntil.getTime() - loginNow.getTime()) / 1000))
+      : Math.ceil(AUTH_POLICY.LOCKOUT_DURATION_MS / 1000);
+    logger.warn('auth.login.locked', { userId: user._id.toString() });
+    throw lockedError('Account temporarily locked due to failed login attempts', remainingSeconds);
   }
 
   const rawSid = crypto.randomBytes(32).toString('hex');
   const sidHash = hashSessionId(rawSid);
-  const expiresAt = new Date(now.getTime() + config.SESSION_TTL_MS);
+  const expiresAt = new Date(loginNow.getTime() + config.SESSION_TTL_MS);
 
   const session = await Session.create({
     sidHash,
     userId: user._id,
     ownerId: user._id,
     expiresAt,
-    createdAt: now,
-    lastActivityAt: now,
+    createdAt: loginNow,
+    lastActivityAt: loginNow,
   });
 
   logger.info('auth.login.success', {

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import {
   CartesianGrid,
   Line,
@@ -61,6 +61,41 @@ export function ResponseTimeChart({
     };
   }, [logs]);
 
+  const tooltipFormatter = useCallback((value, _name, props) => {
+    const p = props?.payload;
+    const label = p?.monitorName ? `${p.monitorName} — ` : '';
+    const suffix =
+      p?.status === 'failure' ? ` (${p.errorType || 'failure'})` : ' (success)';
+    return [`${label}${value} ms${suffix}`, 'Latency'];
+  }, []);
+
+  const tooltipLabelFormatter = useCallback((_label, payload) => {
+    const iso = payload?.[0]?.payload?.checkedAt;
+    return iso ? formatUtcOrLocalTimestamp(iso) : '';
+  }, []);
+
+  const renderDot = useCallback(
+    (dotProps) => {
+      const { cx, cy, payload } = dotProps;
+      if (cx === undefined || cy === undefined) return null;
+      const isFail = payload?.status === 'failure';
+      const isSlow = !isFail && payload?.responseTime >= latencyWarningMs;
+      const fill = isFail ? '#E5484D' : isSlow ? '#E5A93D' : '#36D67E';
+      return (
+        <circle
+          key={payload.id}
+          cx={cx}
+          cy={cy}
+          r={isFail ? 4.2 : isSlow ? 3.5 : 2.3}
+          fill={fill}
+          stroke="#050507"
+          strokeWidth={1}
+        />
+      );
+    },
+    [latencyWarningMs]
+  );
+
   return (
     <GlassCard
       title={title}
@@ -120,17 +155,8 @@ export function ResponseTimeChart({
                     color: '#DCDCE0',
                     fontSize: 12,
                   }}
-                  formatter={(value, _name, props) => {
-                    const p = props?.payload;
-                    const label = p?.monitorName ? `${p.monitorName} — ` : '';
-                    const suffix =
-                      p?.status === 'failure' ? ` (${p.errorType || 'failure'})` : ' (success)';
-                    return [`${label}${value} ms${suffix}`, 'Latency'];
-                  }}
-                  labelFormatter={(_label, payload) => {
-                    const iso = payload?.[0]?.payload?.checkedAt;
-                    return iso ? formatUtcOrLocalTimestamp(iso) : '';
-                  }}
+                  formatter={tooltipFormatter}
+                  labelFormatter={tooltipLabelFormatter}
                 />
                 <Line
                   type="monotone"
@@ -138,24 +164,7 @@ export function ResponseTimeChart({
                   stroke="#B9ABFF"
                   strokeWidth={2}
                   isAnimationActive={false}
-                  dot={(dotProps) => {
-                    const { cx, cy, payload } = dotProps;
-                    if (cx === undefined || cy === undefined) return null;
-                    const isFail = payload?.status === 'failure';
-                    const isSlow = !isFail && payload?.responseTime >= latencyWarningMs;
-                    const fill = isFail ? '#E5484D' : isSlow ? '#E5A93D' : '#36D67E';
-                    return (
-                      <circle
-                        key={payload.id}
-                        cx={cx}
-                        cy={cy}
-                        r={isFail ? 4.2 : isSlow ? 3.5 : 2.3}
-                        fill={fill}
-                        stroke="#050507"
-                        strokeWidth={1}
-                      />
-                    );
-                  }}
+                  dot={renderDot}
                 />
               </LineChart>
             </ResponsiveContainer>

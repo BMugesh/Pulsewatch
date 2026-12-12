@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
+    "db:bootstrap": "node src/scripts/bootstrapDb.js",
     "demo": "node src/scripts/startDemo.js",
     "seed:admin": "node src/scripts/seedAdmin.js",
     "reliability:soak": "node src/scripts/soakTest.js",

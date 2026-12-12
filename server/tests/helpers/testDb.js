@@ -37,7 +37,8 @@ export async function createMemoryServer(options = {}) {
 
 export async function startTestDatabase() {
   process.env.NODE_ENV = 'test';
-  process.env.SESSION_SECRET = 'test-session-secret-at-least-32-characters-long';
+  process.env.SESSION_SECRET =
+    'a3f9c2e7b1d4086f5a2c9e1b3d7f0482a6c4e8b2d0f135792468ace13579bdf0';
   process.env.CLIENT_ORIGIN = 'http://localhost:5173';
   process.env.SCHEDULER_ENABLED = 'false';
   delete process.env.MONGO_TLS;

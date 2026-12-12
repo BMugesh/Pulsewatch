@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { EmptyState } from '../components/feedback/EmptyState.jsx';
 import { ErrorState } from '../components/feedback/ErrorState.jsx';
 import { LoadingState } from '../components/feedback/LoadingState.jsx';
 import { PageHeader } from '../components/layout/PageHeader.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
+import { useAuth } from '../hooks/useAuth.js';
 import { dashboardApi } from '../services/dashboardApi.js';
 import { formatUtcOrLocalTimestamp } from '../utils/dates.js';
 import { formatResponseTime } from '../utils/duration.js';
@@ -13,61 +15,30 @@ export function MonitoringHistoryPage({
   title = 'Monitoring History',
   subtitle = 'Chronological PingLog records across all active endpoints (35-day raw retention).',
 } = {}) {
+  const { ownerId, isAuthenticated } = useAuth();
   const [statusFilter, setStatusFilter] = useState('');
-  const [rows, setRows] = useState([]);
-  const [nextCursor, setNextCursor] = useState(null);
-  const [hasNextPage, setHasNextPage] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [error, setError] = useState(null);
 
-  const fetchFirstPage = useCallback(
-    async (signal) => {
-      setIsLoading(true);
-      setError(null);
-      try {
-        const res = await dashboardApi.getActivity(
-          { limit: 50, status: statusFilter || undefined },
-          { signal }
-        );
-        setRows(res.data || []);
-        setNextCursor(res.nextCursor || null);
-        setHasNextPage(Boolean(res.hasNextPage));
-      } catch (err) {
-        if (err?.message !== 'Request aborted') {
-          setError(err);
-        }
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [statusFilter]
+  const historyQuery = useInfiniteQuery({
+    queryKey: ['history', ownerId, statusFilter],
+    queryFn: ({ pageParam, signal }) =>
+      dashboardApi.getActivity(
+        {
+          limit: 50,
+          status: statusFilter || undefined,
+          cursor: pageParam || undefined,
+        },
+        { signal }
+      ),
+    initialPageParam: undefined,
+    getNextPageParam: (lastPage) =>
+      lastPage?.hasNextPage && lastPage?.nextCursor ? lastPage.nextCursor : undefined,
+    enabled: Boolean(isAuthenticated && ownerId),
+  });
+
+  const rows = useMemo(
+    () => historyQuery.data?.pages?.flatMap((page) => page.data || []) || [],
+    [historyQuery.data]
   );
-
-  useEffect(() => {
-    const controller = new AbortController();
-    fetchFirstPage(controller.signal);
-    return () => controller.abort();
-  }, [fetchFirstPage]);
-
-  const loadMore = async () => {
-    if (!hasNextPage || !nextCursor || isLoadingMore) return;
-    setIsLoadingMore(true);
-    try {
-      const res = await dashboardApi.getActivity({
-        limit: 50,
-        status: statusFilter || undefined,
-        cursor: nextCursor,
-      });
-      setRows((prev) => [...prev, ...(res.data || [])]);
-      setNextCursor(res.nextCursor || null);
-      setHasNextPage(Boolean(res.hasNextPage));
-    } catch (err) {
-      setError(err);
-    } finally {
-      setIsLoadingMore(false);
-    }
-  };
 
   return (
     <div>
@@ -86,7 +57,7 @@ export function MonitoringHistoryPage({
               <option value="success">Success only</option>
               <option value="failure">Failures only</option>
             </select>
-            <button type="button" className="pw-btn" onClick={() => fetchFirstPage()}>
+            <button type="button" className="pw-btn" onClick={() => historyQuery.refetch()}>
               Refresh
             </button>
           </div>
@@ -94,13 +65,13 @@ export function MonitoringHistoryPage({
       />
 
       <GlassCard>
-        {error && rows.length === 0 ? (
+        {historyQuery.error && rows.length === 0 ? (
           <ErrorState
             title="Unable to load monitoring history"
-            message={error.message}
-            onRetry={() => fetchFirstPage()}
+            message={historyQuery.error.message}
+            onRetry={() => historyQuery.refetch()}
           />
-        ) : isLoading && rows.length === 0 ? (
+        ) : historyQuery.isLoading && rows.length === 0 ? (
           <LoadingState label="Loading monitoring history" rows={6} />
         ) : rows.length === 0 ? (
           <EmptyState
@@ -152,15 +123,15 @@ export function MonitoringHistoryPage({
               </table>
             </div>
 
-            {hasNextPage ? (
+            {historyQuery.hasNextPage ? (
               <div style={{ marginTop: 14 }}>
                 <button
                   type="button"
                   className="pw-btn"
-                  disabled={isLoadingMore}
-                  onClick={loadMore}
+                  disabled={historyQuery.isFetchingNextPage}
+                  onClick={() => historyQuery.fetchNextPage()}
                 >
-                  {isLoadingMore ? 'Loading older...' : 'Load older checks'}
+                  {historyQuery.isFetchingNextPage ? 'Loading older...' : 'Load older checks'}
                 </button>
               </div>
             ) : null}

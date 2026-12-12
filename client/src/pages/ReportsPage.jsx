@@ -6,12 +6,12 @@ import { StatusBadge } from '../components/monitors/StatusBadge.jsx';
 import { DateRangeSelector } from '../components/ui/DateRangeSelector.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
 import { useFleetUptime } from '../hooks/useFleetUptime.js';
-import { useMonitorsList } from '../hooks/useMonitors.js';
+import { useAllMonitors } from '../hooks/useMonitors.js';
 import { formatIntervalSeconds, formatResponseTime } from '../utils/duration.js';
 
 export function ReportsPage() {
   const [windowRange, setWindowRange] = useState('7d');
-  const monitorsQuery = useMonitorsList({ limit: 100 });
+  const monitorsQuery = useAllMonitors();
   const fleetQuery = useFleetUptime(windowRange);
 
   const monitors = monitorsQuery.data?.data || [];

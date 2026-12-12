@@ -375,38 +375,120 @@ export function createAnalyticsService({ executor = null } = {}) {
       '30d'
     );
 
-    const [logs, latestOverallCheck] = await Promise.all([
-      PingLog.find({
-        monitorId: monitor._id,
-        checkedAt: { $gte: windowStart, $lte: windowEnd },
-      })
-        .sort({ checkedAt: 1, _id: 1 })
-        .select('_id status statusCode errorType checkedAt')
-        .lean(),
-      PingLog.findOne({ monitorId: monitor._id })
-        .sort({ checkedAt: -1, _id: -1 })
-        .select('_id status checkedAt')
-        .lean(),
-    ]);
+    const cursorBound = query.cursor ? decodeKeysetCursor(query.cursor) : null;
+    const cursorIdStr = cursorBound ? cursorBound.id.toString() : null;
+    const now = new Date();
 
-    let incidents = deriveIncidentsFromLogs(logs, {
-      latestOverallCheck,
-      now: new Date(),
-    });
+    const latestOverallCheck = await PingLog.findOne({ monitorId: monitor._id })
+      .sort({ checkedAt: -1, _id: -1 })
+      .select('_id status checkedAt')
+      .lean();
 
-    if (query.cursor) {
-      const { timestamp, id } = decodeKeysetCursor(query.cursor);
-      const idStr = id.toString();
-      incidents = incidents.filter(
-        (inc) =>
-          inc._cursorTs < timestamp ||
-          (inc._cursorTs.getTime() === timestamp.getTime() &&
-            String(inc._cursorId) < idStr)
-      );
+    const collected = [];
+    let pendingRun = null;
+    let nextSuccessAfterPending = null;
+    let seenAnySuccess = false;
+
+    const finalizePendingRun = (truncatedAtStart) => {
+      if (!pendingRun) return;
+      const run = pendingRun;
+      pendingRun = null;
+
+      let endedAt = null;
+      let ongoing = false;
+
+      if (!seenAnySuccess) {
+        const reachesLatest =
+          !latestOverallCheck ||
+          String(latestOverallCheck._id) === String(run._lastLogId);
+        if (reachesLatest) {
+          ongoing = true;
+          endedAt = null;
+        } else if (latestOverallCheck.status === 'success') {
+          ongoing = false;
+          endedAt = latestOverallCheck.checkedAt;
+        } else {
+          ongoing = true;
+          endedAt = null;
+        }
+      } else {
+        endedAt = nextSuccessAfterPending;
+        ongoing = false;
+      }
+
+      if (cursorBound) {
+        const startedMs = run.startedAt.getTime();
+        const boundMs = cursorBound.timestamp.getTime();
+        const matchesCursor =
+          startedMs < boundMs ||
+          (startedMs === boundMs && String(run._lastLogId) < cursorIdStr);
+        if (!matchesCursor) {
+          return;
+        }
+      }
+
+      const endTimeMs = endedAt ? endedAt.getTime() : now.getTime();
+      const durationSeconds = Math.max(0, Math.round((endTimeMs - run.startedAt.getTime()) / 1000));
+      collected.push({
+        startedAt: run.startedAt.toISOString(),
+        endedAt: endedAt ? endedAt.toISOString() : null,
+        durationSeconds,
+        failureCount: run.failureCount,
+        ongoing,
+        firstErrorType: run.firstErrorType,
+        lastStatusCode: run.lastStatusCode,
+        truncatedAtStart,
+        _cursorId: run._lastLogId,
+        _cursorTs: run.startedAt,
+      });
+    };
+
+    const cursor = PingLog.find({
+      monitorId: monitor._id,
+      checkedAt: { $gte: windowStart, $lte: windowEnd },
+    })
+      .sort({ checkedAt: -1, _id: -1 })
+      .select('_id status statusCode errorType checkedAt')
+      .lean()
+      .cursor({ batchSize: 1000 });
+
+    try {
+      for await (const log of cursor) {
+        if (log.status === 'failure') {
+          if (!pendingRun) {
+            pendingRun = {
+              startedAt: log.checkedAt,
+              failureCount: 1,
+              firstErrorType: log.errorType || 'other',
+              lastStatusCode: log.statusCode ?? null,
+              _lastLogId: log._id,
+            };
+          } else {
+            pendingRun.failureCount += 1;
+            pendingRun.startedAt = log.checkedAt;
+            pendingRun.firstErrorType = log.errorType || 'other';
+          }
+        } else if (log.status === 'success') {
+          if (pendingRun) {
+            finalizePendingRun(false);
+            if (collected.length > query.limit) {
+              break;
+            }
+          }
+          seenAnySuccess = true;
+          nextSuccessAfterPending = log.checkedAt;
+        }
+      }
+    } finally {
+      await cursor.close().catch(() => {});
     }
 
-    const hasNextPage = incidents.length > query.limit;
-    const page = hasNextPage ? incidents.slice(0, query.limit) : incidents;
+    if (pendingRun && collected.length <= query.limit) {
+      finalizePendingRun(true);
+    }
+
+    const hasNextPage = collected.length > query.limit;
+    const page = hasNextPage ? collected.slice(0, query.limit) : collected;
     const last = page[page.length - 1];
     const nextCursor =
       hasNextPage && last ? encodeKeysetCursor(last._cursorTs, last._cursorId) : null;

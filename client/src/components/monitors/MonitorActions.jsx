@@ -12,7 +12,7 @@ export function MonitorActions({
   return (
     <div className="pw-actions-row">
       {showDetailsLink ? (
-        <Link to={`/monitors/${monitor.id}`} className="pw-btn pw-btn-sm">
+        <Link to={`/monitors/${monitor.id}`} className="pw-btn pw-btn-sm pw-hide-tablet">
           Details
         </Link>
       ) : null}

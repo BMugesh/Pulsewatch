@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 
-function isWebGLSupported() {
+function defaultIsWebGLSupported() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   if (navigator.userAgent?.includes('jsdom')) return false;
   try {
@@ -11,7 +11,10 @@ function isWebGLSupported() {
   }
 }
 
-export function FacetShardCanvas() {
+export function FacetShardCanvas({
+  webglSupportedFn = defaultIsWebGLSupported,
+  loadThreeFn = () => import('three'),
+} = {}) {
   const containerRef = useRef(null);
   const [fallbackActive, setFallbackActive] = useState(false);
 
@@ -20,7 +23,7 @@ export function FacetShardCanvas() {
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 
-    if (prefersReduced || !isWebGLSupported()) {
+    if (prefersReduced || !webglSupportedFn()) {
       setFallbackActive(true);
       return undefined;
     }
@@ -34,7 +37,7 @@ export function FacetShardCanvas() {
 
     (async () => {
       try {
-        const THREE = await import('three');
+        const THREE = await loadThreeFn();
         if (cancelled || !containerRef.current) return;
 
         const container = containerRef.current;
@@ -138,16 +141,18 @@ export function FacetShardCanvas() {
           renderer.setSize(w, h);
         };
 
-        container.addEventListener('pointermove', onPointerMove);
-        window.addEventListener('resize', onResize);
-        cleanupListeners = () => {
-          container.removeEventListener('pointermove', onPointerMove);
-          window.removeEventListener('resize', onResize);
+        const clock = new THREE.Clock();
+
+        const stopLoop = () => {
+          if (animationFrameId !== null) {
+            window.cancelAnimationFrame(animationFrameId);
+            animationFrameId = null;
+          }
         };
 
-        const clock = new THREE.Clock();
         const renderLoop = () => {
-          if (cancelled) return;
+          animationFrameId = null;
+          if (cancelled || document.hidden) return;
           const elapsed = clock.getElapsedTime();
 
           shardGroup.rotation.y += (pointerX * 0.35 + elapsed * 0.08 - shardGroup.rotation.y) * 0.04;
@@ -158,9 +163,40 @@ export function FacetShardCanvas() {
           }
 
           renderer.render(scene, camera);
+          if (!cancelled && !document.hidden) {
+            animationFrameId = window.requestAnimationFrame(renderLoop);
+          }
+        };
+
+        const startLoop = () => {
+          if (cancelled || document.hidden || animationFrameId !== null) return;
           animationFrameId = window.requestAnimationFrame(renderLoop);
         };
-        renderLoop();
+
+        const onVisibilityChange = () => {
+          if (document.hidden) {
+            stopLoop();
+            clock.stop();
+          } else {
+            clock.start();
+            startLoop();
+          }
+        };
+
+        container.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('resize', onResize);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        cleanupListeners = () => {
+          container.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('resize', onResize);
+          document.removeEventListener('visibilitychange', onVisibilityChange);
+        };
+
+        if (!document.hidden) {
+          renderLoop();
+        } else {
+          renderer.render(scene, camera);
+        }
       } catch {
         if (!cancelled) {
           setFallbackActive(true);
@@ -172,6 +208,7 @@ export function FacetShardCanvas() {
       cancelled = true;
       if (animationFrameId !== null) {
         window.cancelAnimationFrame(animationFrameId);
+        animationFrameId = null;
       }
       cleanupListeners?.();
       for (const geo of geometries) geo.dispose();
@@ -181,7 +218,7 @@ export function FacetShardCanvas() {
         renderer.domElement?.remove();
       }
     };
-  }, []);
+  }, [loadThreeFn, webglSupportedFn]);
 
   if (fallbackActive) {
     return (

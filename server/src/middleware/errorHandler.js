@@ -70,6 +70,7 @@ export function errorHandler(err, req, res, _next) {
     (errName === 'MongooseError' && /buffering timed out|client must be connected/i.test(errMsg))
   ) {
     logger.warn('http.db_unavailable', {
+      requestId: req.requestId,
       method: req.method,
       path: req.originalUrl?.split('?')[0],
       error: err,
@@ -79,6 +80,7 @@ export function errorHandler(err, req, res, _next) {
   }
 
   logger.error('http.unhandled_error', {
+    requestId: req.requestId,
     method: req.method,
     path: req.originalUrl?.split('?')[0],
     error: err,

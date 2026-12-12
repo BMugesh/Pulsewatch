@@ -235,19 +235,34 @@ export function MonitorsPage() {
               onEditMonitor={setEditTarget}
               togglingId={togglingId}
             />
-            {listQuery.data?.hasNextPage && listQuery.data?.nextCursor ? (
-              <div style={{ marginTop: 14 }}>
-                <button
-                  type="button"
-                  className="pw-btn"
-                  onClick={() => {
-                    const next = new URLSearchParams(searchParams);
-                    next.set('cursor', listQuery.data.nextCursor);
-                    setSearchParams(next);
-                  }}
-                >
-                  Next page
-                </button>
+            {cursorParam || (listQuery.data?.hasNextPage && listQuery.data?.nextCursor) ? (
+              <div className="pw-actions-row" style={{ marginTop: 14 }}>
+                {cursorParam ? (
+                  <button
+                    type="button"
+                    className="pw-btn"
+                    onClick={() => {
+                      const next = new URLSearchParams(searchParams);
+                      next.delete('cursor');
+                      setSearchParams(next);
+                    }}
+                  >
+                    First page
+                  </button>
+                ) : null}
+                {listQuery.data?.hasNextPage && listQuery.data?.nextCursor ? (
+                  <button
+                    type="button"
+                    className="pw-btn"
+                    onClick={() => {
+                      const next = new URLSearchParams(searchParams);
+                      next.set('cursor', listQuery.data.nextCursor);
+                      setSearchParams(next);
+                    }}
+                  >
+                    Next page
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </>

@@ -176,6 +176,19 @@ export function ApplicationSidebar({
               {collapsed ? <path d="m9 18 6-6-6-6" /> : <path d="m15 18-6-6 6-6" />}
             </svg>
           </button>
+
+          <button
+            type="button"
+            className="pw-icon-btn pw-mobile-only"
+            style={{ width: 28, height: 28 }}
+            onClick={onCloseMobile}
+            aria-label="Close navigation menu"
+            title="Close navigation menu"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
         </div>
 
         <nav className="pw-sidebar-scroll" aria-label="Workspace sections">

@@ -7,11 +7,11 @@ import { PageHeader } from '../components/layout/PageHeader.jsx';
 import { StatusBadge } from '../components/monitors/StatusBadge.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
 import { useFleetUptime } from '../hooks/useFleetUptime.js';
-import { useMonitorsList } from '../hooks/useMonitors.js';
+import { useAllMonitors } from '../hooks/useMonitors.js';
 import { formatRelativeTime } from '../utils/dates.js';
 
 export function StatusPagesPage() {
-  const monitorsQuery = useMonitorsList({ limit: 100 });
+  const monitorsQuery = useAllMonitors();
   const fleetQuery = useFleetUptime('7d');
   const monitors = monitorsQuery.data?.data || [];
 

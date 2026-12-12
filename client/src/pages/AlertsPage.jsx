@@ -7,11 +7,11 @@ import { PageHeader } from '../components/layout/PageHeader.jsx';
 import { StatusBadge } from '../components/monitors/StatusBadge.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
 import { useActivity } from '../hooks/useActivity.js';
-import { useMonitorsList } from '../hooks/useMonitors.js';
+import { useAllMonitors } from '../hooks/useMonitors.js';
 import { formatUtcOrLocalTimestamp } from '../utils/dates.js';
 
 export function AlertsPage() {
-  const monitorsQuery = useMonitorsList({ limit: 100 });
+  const monitorsQuery = useAllMonitors();
   const failuresQuery = useActivity({ limit: 25, status: 'failure' });
 
   const monitors = monitorsQuery.data?.data || [];

@@ -17,6 +17,7 @@
     "dev:client": "npm --workspace=client run dev",
     "build": "npm --workspace=client run build",
     "start": "npm --workspace=server run start",
+    "db:bootstrap": "npm --workspace=server run db:bootstrap",
     "seed:admin": "npm --workspace=server run seed:admin",
     "test": "npm --workspace=server test && npm --workspace=client test",
     "test:server": "npm --workspace=server test",

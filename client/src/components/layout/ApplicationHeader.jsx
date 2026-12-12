@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useActivity } from '../../hooks/useActivity.js';
 import { useAuth } from '../../hooks/useAuth.js';
-import { useMonitorsList } from '../../hooks/useMonitors.js';
+import { useAllMonitors } from '../../hooks/useMonitors.js';
 import { useRealtimeStatus } from '../../hooks/useRealtimeStatus.js';
 import { formatRelativeTime } from '../../utils/dates.js';
 import { ConnectionStatus } from './ConnectionStatus.jsx';
@@ -68,7 +68,7 @@ export function ApplicationHeader({ onOpenMobileNav }) {
     };
   }, [notifOpen, profileOpen]);
 
-  const monitorsQuery = useMonitorsList({ limit: 100 });
+  const monitorsQuery = useAllMonitors();
   const activityQuery = useActivity({ limit: 10, status: 'failure' });
 
   const monitors = useMemo(() => monitorsQuery.data?.data || [], [monitorsQuery.data]);
@@ -362,7 +362,9 @@ export function ApplicationHeader({ onOpenMobileNav }) {
               >
                 {user.email?.[0]?.toUpperCase() || 'A'}
               </span>
-              <span className="pw-desktop-only">{user.email}</span>
+              <span className="pw-desktop-only pw-user-email" title={user.email}>
+                {user.email}
+              </span>
             </button>
 
             {profileOpen ? (

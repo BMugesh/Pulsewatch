@@ -7,11 +7,11 @@ import { PageHeader } from '../components/layout/PageHeader.jsx';
 import { StatusBadge } from '../components/monitors/StatusBadge.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
 import { useMonitorIncidents } from '../hooks/useIncidents.js';
-import { useMonitorsList } from '../hooks/useMonitors.js';
+import { useAllMonitors } from '../hooks/useMonitors.js';
 import { formatRelativeTime } from '../utils/dates.js';
 
 export function IncidentsPage() {
-  const monitorsQuery = useMonitorsList({ limit: 100 });
+  const monitorsQuery = useAllMonitors();
   const monitors = monitorsQuery.data?.data || [];
   const [selectedMonitorId, setSelectedMonitorId] = useState('');
 

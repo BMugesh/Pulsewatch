@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -52,6 +54,12 @@ describe('Phase 2 & 3: Auth, Security, Monitor CRUD, If-Match 412, and Ownership
     const unauthSummary = await request(app).get('/api/dashboard/summary');
     expect(unauthSummary.status).toBe(401);
 
+    const unauthDiag = await request(app).get('/api/dashboard/diagnostics');
+    expect(unauthDiag.status).toBe(401);
+
+    // Correlation X-Request-Id header returned on responses
+    expect(unauthDiag.headers['x-request-id']).toBeTruthy();
+
     // Missing CSRF header
     const noCsrf = await request(app)
       .post('/api/auth/login')
@@ -103,6 +111,18 @@ describe('Phase 2 & 3: Auth, Security, Monitor CRUD, If-Match 412, and Ownership
     expect(me.body.user.email).toBe('admin@pulsewatch.local');
     expect(me.body.user.passwordHash).toBeUndefined();
 
+    const diag = await agent
+      .get('/api/dashboard/diagnostics')
+      .set('X-Request-Id', 'diag-check-001');
+    expect(diag.status).toBe(200);
+    expect(diag.headers['x-request-id']).toBe('diag-check-001');
+    expect(diag.body).toHaveProperty('activeMonitorCount');
+    expect(diag.body).toHaveProperty('scheduler');
+    expect(diag.body).toHaveProperty('executor');
+    expect(diag.body).toHaveProperty('persistence');
+    expect(diag.body).toHaveProperty('database.state', 'connected');
+    expect(diag.body).toHaveProperty('eventLoopLagMs.p99');
+
     const changePw = await agent
       .post('/api/auth/change-password')
       .set('X-Requested-With', 'PulseWatch')
@@ -123,6 +143,32 @@ describe('Phase 2 & 3: Auth, Security, Monitor CRUD, If-Match 412, and Ownership
     // New password works
     const agent2 = await loginAgent('admin@pulsewatch.local', 'UpdatedPassword456!');
     expect((await agent2.get('/api/auth/me')).status).toBe(200);
+  });
+
+  it('enforces deterministic lockout under concurrent failed login attempts without lost increments', async () => {
+    const attempts = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        request(app)
+          .post('/api/auth/login')
+          .set('X-Requested-With', 'PulseWatch')
+          .send({ email: 'admin@pulsewatch.local', password: 'WrongPassword!' })
+      )
+    );
+
+    const statuses = attempts.map((r) => r.status);
+    expect(statuses.filter((s) => s === 423).length).toBeGreaterThanOrEqual(1);
+    expect(statuses.every((s) => s === 401 || s === 423)).toBe(true);
+
+    const userDoc = await User.findOne({ email: 'admin@pulsewatch.local' }).lean();
+    expect(userDoc.failedLoginCount).toBe(5);
+    expect(userDoc.lockedUntil).toBeTruthy();
+
+    // Valid password must now be rejected with 423
+    const validWhileLocked = await request(app)
+      .post('/api/auth/login')
+      .set('X-Requested-With', 'PulseWatch')
+      .send({ email: 'admin@pulsewatch.local', password: 'StrongPassword123!' });
+    expect(validWhileLocked.status).toBe(423);
   });
 
   it('supports Monitor CRUD, strict validation, duplicate 409, If-Match 412, pause idempotency, and soft-delete', async () => {
@@ -449,6 +495,26 @@ describe('Phase 2 & 3: Auth, Security, Monitor CRUD, If-Match 412, and Ownership
       expect(setCookie).toContain('HttpOnly');
       expect(setCookie).toContain('Secure');
       expect(setCookie).toContain('SameSite=Lax');
+
+      // Static asset caching: immutable /assets/* and no-cache index.html
+      const distAssetsDir = path.resolve(process.cwd(), '../client/dist/assets');
+      if (fs.existsSync(distAssetsDir)) {
+        const jsAsset = fs.readdirSync(distAssetsDir).find((f) => /^index-.*\.js$/.test(f));
+        expect(jsAsset).toBeTruthy();
+
+        const indexRes = await request(proxyApp).get('/');
+        expect(indexRes.status).toBe(200);
+        expect(indexRes.headers['cache-control']).toBe('no-cache');
+
+        const spaRes = await request(proxyApp).get('/monitors');
+        expect(spaRes.status).toBe(200);
+        expect(spaRes.headers['cache-control']).toBe('no-cache');
+
+        const assetRes = await request(proxyApp).get(`/assets/${jsAsset}`);
+        expect(assetRes.status).toBe(200);
+        expect(assetRes.headers['cache-control']).toContain('max-age=31536000');
+        expect(assetRes.headers['cache-control']).toContain('immutable');
+      }
     } finally {
       process.env.NODE_ENV = prevNodeEnv;
       process.env.CLIENT_ORIGIN = prevOrigin;

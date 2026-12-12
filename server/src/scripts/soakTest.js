@@ -64,11 +64,12 @@ async function runSoak() {
       delete process.env.CSP_REPORT_ONLY;
     }
 
-    process.env.NODE_ENV = 'production';
+    process.env.NODE_ENV = 'development';
     process.env.PORT = '5099';
     process.env.CLIENT_ORIGIN = 'http://127.0.0.1';
     process.env.SESSION_SECRET =
-      process.env.SESSION_SECRET || 'soak-test-session-secret-at-least-32-chars';
+      process.env.SESSION_SECRET ||
+      '9f4b2a7d1e8c503a6b4e9d2f1c7a8b3e5d0f2a4c6e8b1d3f5a7c9e0b2d4f6a8c';
     process.env.SCHEDULER_ENABLED = 'true';
     resetConfigCache();
     const config = getConfig();

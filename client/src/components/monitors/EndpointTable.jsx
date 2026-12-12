@@ -60,7 +60,9 @@ export function EndpointTable({
                 Endpoint{sortArrow('name')}
               </button>
             </th>
-            <th scope="col">Method</th>
+            <th scope="col" className="pw-hide-tablet">
+              Method
+            </th>
             <th scope="col">
               <button
                 type="button"
@@ -79,7 +81,9 @@ export function EndpointTable({
                 Response Time{sortArrow('responseTime')}
               </button>
             </th>
-            <th scope="col">Interval / Target</th>
+            <th scope="col" className="pw-hide-narrow">
+              Interval / Target
+            </th>
             <th scope="col">
               <button
                 type="button"
@@ -96,12 +100,13 @@ export function EndpointTable({
           {sortedMonitors.map((monitor) => (
             <tr key={monitor.id}>
               <td>
-                <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <Link to={`/monitors/${monitor.id}`} style={{ fontWeight: 600, color: '#ffffff' }}>
                     {monitor.name}
                   </Link>
+                  <span className="pw-badge pw-badge-paused pw-show-tablet-inline">{monitor.method}</span>
                 </div>
-                <div className="pw-mono" style={{ color: 'var(--pw-text-muted)', maxWidth: 320 }}>
+                <div className="pw-mono pw-endpoint-url" style={{ color: 'var(--pw-text-muted)', maxWidth: 320 }}>
                   {monitor.url}
                 </div>
                 {monitor.isActive && monitor.consecutiveFailures > 0 && monitor.currentStatus !== 'down' ? (
@@ -110,14 +115,14 @@ export function EndpointTable({
                   </div>
                 ) : null}
               </td>
-              <td>
+              <td className="pw-hide-tablet">
                 <span className="pw-badge pw-badge-paused">{monitor.method}</span>
               </td>
               <td>
                 <StatusBadge monitor={monitor} />
               </td>
               <td>{formatResponseTime(monitor.lastResponseTime)}</td>
-              <td>
+              <td className="pw-hide-narrow">
                 <div>{formatIntervalSeconds(monitor.interval)}</div>
                 <div className="pw-help">HTTP {monitor.expectedStatus}</div>
               </td>

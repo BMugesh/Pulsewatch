@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import { AUTH_POLICY } from '../config/constants.js';
 import { getConfig } from '../config/env.js';
 import { connectDatabase, disconnectDatabase } from '../db/connection.js';
-import { bootstrapDatabase } from '../db/bootstrap.js';
+import { bootstrapDatabase, verifyDatabaseReady } from '../db/bootstrap.js';
 import { User } from '../db/models/User.js';
 import { logger } from '../utils/logger.js';
 
@@ -67,7 +67,11 @@ if (isCli) {
     try {
       getConfig();
       await connectDatabase();
-      await bootstrapDatabase();
+      if (process.argv.includes('--bootstrap')) {
+        await bootstrapDatabase();
+      } else {
+        await verifyDatabaseReady();
+      }
       const resetFlag = process.argv.includes('--reset-password');
       await seedAdmin({ resetPassword: resetFlag });
       await disconnectDatabase();
