@@ -1,0 +1,1 @@
+import{j as e}from"./react-vendor-CYUnakQW.js";function n({title:a,subtitle:s=null,actions:l=null}){return e.jsxs("div",{className:"pw-page-header",children:[e.jsxs("div",{children:[e.jsx("h1",{className:"pw-page-title",children:a}),s?e.jsx("p",{className:"pw-page-subtitle",children:s}):null]}),l?e.jsx("div",{className:"pw-actions-row",children:l}):null]})}export{n as P};

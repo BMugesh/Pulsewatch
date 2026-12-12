@@ -1,0 +1,1 @@
+import{b as o}from"./query-vendor-EK9COOIA.js";import{c as s,m as a}from"./index-Be2vMQkC.js";function n(e="7d"){const{ownerId:t,isAuthenticated:r}=s();return o({queryKey:["fleetUptime",t,e],queryFn:({signal:u})=>a.getFleetUptime({window:e},{signal:u}),enabled:!!(r&&t)})}export{n as u};

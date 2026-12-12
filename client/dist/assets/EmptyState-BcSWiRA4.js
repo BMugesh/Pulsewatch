@@ -1,0 +1,1 @@
+import{j as l}from"./react-vendor-CYUnakQW.js";function n({title:e,description:r,action:s=null}){return l.jsxs("div",{className:"pw-card",role:"region","aria-label":e,children:[l.jsx("h3",{className:"pw-card-title",children:e}),r?l.jsx("p",{className:"pw-help",style:{marginTop:6},children:r}):null,s?l.jsx("div",{style:{marginTop:12},children:s}):null]})}export{n as E};
