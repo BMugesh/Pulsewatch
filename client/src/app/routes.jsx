@@ -1,5 +1,6 @@
 import React, { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { ErrorBoundary } from '../components/feedback/ErrorBoundary.jsx';
 import { LoadingState } from '../components/feedback/LoadingState.jsx';
 import { DashboardLayout } from '../components/layout/DashboardLayout.jsx';
 import { useAuth } from '../hooks/useAuth.js';
@@ -51,34 +52,37 @@ function RequireSession({ children }) {
 }
 
 export function AppRoutes() {
+  const location = useLocation();
   return (
-    <Suspense fallback={<RouteLoadingFallback />}>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route
-          element={
-            <RequireSession>
-              <DashboardLayout />
-            </RequireSession>
-          }
-        >
-          <Route path="/" element={<OverviewPage />} />
-          <Route path="/analytics" element={<AnalyticsPage />} />
-          <Route path="/monitors" element={<MonitorsPage />} />
-          <Route path="/monitors/new" element={<MonitorFormPage />} />
-          <Route path="/monitors/:id" element={<MonitorDetailPage />} />
-          <Route path="/monitors/:id/edit" element={<MonitorFormPage />} />
-          <Route path="/history" element={<MonitoringHistoryPage />} />
-          <Route path="/status-pages" element={<StatusPagesPage />} />
-          <Route path="/incidents" element={<IncidentsPage />} />
-          <Route path="/alerts" element={<AlertsPage />} />
-          <Route path="/activity" element={<ActivityLogsPage />} />
-          <Route path="/reports" element={<ReportsPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/profile" element={<ProfilePage />} />
-          <Route path="*" element={<NotFoundPage />} />
-        </Route>
-      </Routes>
-    </Suspense>
+    <ErrorBoundary resetKey={location.pathname}>
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route
+            element={
+              <RequireSession>
+                <DashboardLayout />
+              </RequireSession>
+            }
+          >
+            <Route path="/" element={<OverviewPage />} />
+            <Route path="/analytics" element={<AnalyticsPage />} />
+            <Route path="/monitors" element={<MonitorsPage />} />
+            <Route path="/monitors/new" element={<MonitorFormPage />} />
+            <Route path="/monitors/:id" element={<MonitorDetailPage />} />
+            <Route path="/monitors/:id/edit" element={<MonitorFormPage />} />
+            <Route path="/history" element={<MonitoringHistoryPage />} />
+            <Route path="/status-pages" element={<StatusPagesPage />} />
+            <Route path="/incidents" element={<IncidentsPage />} />
+            <Route path="/alerts" element={<AlertsPage />} />
+            <Route path="/activity" element={<ActivityLogsPage />} />
+            <Route path="/reports" element={<ReportsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="*" element={<NotFoundPage />} />
+          </Route>
+        </Routes>
+      </Suspense>
+    </ErrorBoundary>
   );
 }

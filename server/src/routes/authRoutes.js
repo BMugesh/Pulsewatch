@@ -57,8 +57,9 @@ export function createAuthRouter({ loginLimiter, onSessionRevoked = null }) {
       const config = getConfig();
       const rawSid = req.cookies?.[config.SESSION_COOKIE_NAME];
       const sessionId = await destroySessionToken(rawSid);
-      if (sessionId && onSessionRevoked) {
-        onSessionRevoked(sessionId);
+      const revokedId = sessionId || req.principal?.sessionId;
+      if (revokedId && onSessionRevoked) {
+        onSessionRevoked(revokedId);
       }
       res.clearCookie(config.SESSION_COOKIE_NAME, buildCookieOptions());
       res.status(204).send();

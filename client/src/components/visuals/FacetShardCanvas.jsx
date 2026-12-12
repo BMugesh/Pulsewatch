@@ -1,5 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 
+const defaultLoadThree = () => import('three');
+
+const FALLBACK_STYLE = {
+  position: 'absolute',
+  inset: 0,
+  background:
+    'radial-gradient(circle at 48% 45%, rgba(54,214,126,0.16), transparent 45%), radial-gradient(circle at 65% 58%, rgba(185,171,255,0.16), transparent 50%)',
+};
+
 function defaultIsWebGLSupported() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return false;
   if (navigator.userAgent?.includes('jsdom')) return false;
@@ -13,17 +22,23 @@ function defaultIsWebGLSupported() {
 
 export function FacetShardCanvas({
   webglSupportedFn = defaultIsWebGLSupported,
-  loadThreeFn = () => import('three'),
+  loadThreeFn = defaultLoadThree,
 } = {}) {
   const containerRef = useRef(null);
+  const webglSupportedRef = useRef(webglSupportedFn);
+  const loadThreeRef = useRef(loadThreeFn);
+  webglSupportedRef.current = webglSupportedFn;
+  loadThreeRef.current = loadThreeFn;
+
   const [fallbackActive, setFallbackActive] = useState(false);
+  const [contextLostFallback, setContextLostFallback] = useState(false);
 
   useEffect(() => {
     const prefersReduced =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
 
-    if (prefersReduced || !webglSupportedFn()) {
+    if (prefersReduced || !webglSupportedRef.current()) {
       setFallbackActive(true);
       return undefined;
     }
@@ -37,7 +52,7 @@ export function FacetShardCanvas({
 
     (async () => {
       try {
-        const THREE = await loadThreeFn();
+        const THREE = await loadThreeRef.current();
         if (cancelled || !containerRef.current) return;
 
         const container = containerRef.current;
@@ -142,6 +157,27 @@ export function FacetShardCanvas({
         };
 
         const clock = new THREE.Clock();
+        let pausedElapsed = 0;
+        let isPaused = Boolean(document.hidden);
+        let contextLost = false;
+        if (isPaused) {
+          clock.stop();
+        }
+
+        const pauseClock = () => {
+          if (!isPaused) {
+            pausedElapsed += clock.getElapsedTime();
+            clock.stop();
+            isPaused = true;
+          }
+        };
+
+        const resumeClock = () => {
+          if (isPaused) {
+            clock.start();
+            isPaused = false;
+          }
+        };
 
         const stopLoop = () => {
           if (animationFrameId !== null) {
@@ -152,8 +188,8 @@ export function FacetShardCanvas({
 
         const renderLoop = () => {
           animationFrameId = null;
-          if (cancelled || document.hidden) return;
-          const elapsed = clock.getElapsedTime();
+          if (cancelled || document.hidden || contextLost) return;
+          const elapsed = pausedElapsed + clock.getElapsedTime();
 
           shardGroup.rotation.y += (pointerX * 0.35 + elapsed * 0.08 - shardGroup.rotation.y) * 0.04;
           shardGroup.rotation.x += (pointerY * 0.22 - shardGroup.rotation.x) * 0.04;
@@ -163,22 +199,43 @@ export function FacetShardCanvas({
           }
 
           renderer.render(scene, camera);
-          if (!cancelled && !document.hidden) {
+          if (!cancelled && !document.hidden && !contextLost) {
             animationFrameId = window.requestAnimationFrame(renderLoop);
           }
         };
 
         const startLoop = () => {
-          if (cancelled || document.hidden || animationFrameId !== null) return;
+          if (cancelled || document.hidden || contextLost || animationFrameId !== null) return;
           animationFrameId = window.requestAnimationFrame(renderLoop);
         };
 
         const onVisibilityChange = () => {
           if (document.hidden) {
             stopLoop();
-            clock.stop();
-          } else {
-            clock.start();
+            pauseClock();
+          } else if (!contextLost) {
+            resumeClock();
+            startLoop();
+          }
+        };
+
+        const canvas = renderer.domElement;
+        const onContextLost = (e) => {
+          e?.preventDefault?.();
+          contextLost = true;
+          stopLoop();
+          pauseClock();
+          if (!cancelled) {
+            setContextLostFallback(true);
+          }
+        };
+
+        const onContextRestored = () => {
+          if (cancelled) return;
+          contextLost = false;
+          setContextLostFallback(false);
+          if (!document.hidden) {
+            resumeClock();
             startLoop();
           }
         };
@@ -186,10 +243,14 @@ export function FacetShardCanvas({
         container.addEventListener('pointermove', onPointerMove);
         window.addEventListener('resize', onResize);
         document.addEventListener('visibilitychange', onVisibilityChange);
+        canvas?.addEventListener('webglcontextlost', onContextLost);
+        canvas?.addEventListener('webglcontextrestored', onContextRestored);
         cleanupListeners = () => {
           container.removeEventListener('pointermove', onPointerMove);
           window.removeEventListener('resize', onResize);
           document.removeEventListener('visibilitychange', onVisibilityChange);
+          canvas?.removeEventListener('webglcontextlost', onContextLost);
+          canvas?.removeEventListener('webglcontextrestored', onContextRestored);
         };
 
         if (!document.hidden) {
@@ -218,21 +279,23 @@ export function FacetShardCanvas({
         renderer.domElement?.remove();
       }
     };
-  }, [loadThreeFn, webglSupportedFn]);
+  }, []);
 
   if (fallbackActive) {
-    return (
-      <div
-        aria-hidden="true"
-        style={{
-          position: 'absolute',
-          inset: 0,
-          background:
-            'radial-gradient(circle at 48% 45%, rgba(54,214,126,0.16), transparent 45%), radial-gradient(circle at 65% 58%, rgba(185,171,255,0.16), transparent 50%)',
-        }}
-      />
-    );
+    return <div aria-hidden="true" style={FALLBACK_STYLE} />;
   }
 
-  return <div ref={containerRef} className="pw-facet-canvas-layer" aria-hidden="true" />;
+  return (
+    <>
+      <div
+        ref={containerRef}
+        className="pw-facet-canvas-layer"
+        aria-hidden="true"
+        style={contextLostFallback ? { opacity: 0 } : undefined}
+      />
+      {contextLostFallback ? (
+        <div aria-hidden="true" data-testid="facet-webgl-fallback" style={FALLBACK_STYLE} />
+      ) : null}
+    </>
+  );
 }

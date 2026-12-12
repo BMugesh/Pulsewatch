@@ -54,6 +54,7 @@ export function createRealtimeServer(
 ) {
   const config = getConfig();
   const expiryTimers = new Map(); // socket.id -> timeout handle
+  const handshakingSockets = new Map(); // socket.id -> socket during async auth
 
   const io = new Server(httpServer, {
     cors: {
@@ -80,7 +81,16 @@ export function createRealtimeServer(
 
   function disconnectExpiredSocket(socket, reason = 'Session expired') {
     clearExpiryTimer(socket.id);
+    handshakingSockets.delete(socket.id);
+    socket.data.revoked = true;
     const principal = socket.data?.principal;
+    if (principal?.ownerId) {
+      try {
+        socket.leave(`owner:${principal.ownerId}`);
+      } catch {
+        // Ignore leave failures during disconnect
+      }
+    }
     logger.info('socket.session_expired', {
       socketId: socket.id,
       ownerId: principal?.ownerId,
@@ -98,18 +108,22 @@ export function createRealtimeServer(
   function scheduleSessionExpiry(socket) {
     clearExpiryTimer(socket.id);
     const principal = socket.data?.principal;
-    if (!principal?.expiresAt || !socket.connected) return;
+    if (!principal?.expiresAt || !socket.connected || socket.data?.revoked) return;
 
     const expiresAtMs = new Date(principal.expiresAt).getTime();
-    if (Number.isNaN(expiresAtMs)) return;
+    if (Number.isNaN(expiresAtMs)) {
+      disconnectExpiredSocket(socket, 'Session expired');
+      return;
+    }
 
     const remainingMs = Math.max(0, expiresAtMs - nowFn());
     const delayMs = Math.min(remainingMs, MAX_TIMEOUT_MS);
 
     const handle = setTimeout(async () => {
       expiryTimers.delete(socket.id);
-      if (!socket.connected) return;
+      if (!socket.connected || socket.data?.revoked) return;
 
+      const fireNowMs = nowFn();
       try {
         const authoritative = await checkSessionFn(principal.sessionId);
         const nowMs = nowFn();
@@ -131,13 +145,20 @@ export function createRealtimeServer(
           sessionId: principal.sessionId,
           error: err,
         });
-        // Retry bounded check in 30s rather than crashing or permanently skipping expiry
+        const nowMs = Math.max(fireNowMs, nowFn());
+        // Fail closed once known session expiry has elapsed (never grant indefinite access on DB outage)
+        if (nowMs >= expiresAtMs) {
+          disconnectExpiredSocket(socket, 'Session expired');
+          return;
+        }
+        // Only if known expiry is still in the future (e.g. > MAX_TIMEOUT_MS), retry up to expiresAtMs
+        const retryDelayMs = Math.min(30000, Math.max(1, expiresAtMs - nowMs));
         const retryHandle = setTimeout(() => {
           expiryTimers.delete(socket.id);
-          if (socket.connected) {
+          if (socket.connected && !socket.data?.revoked) {
             scheduleSessionExpiry(socket);
           }
-        }, 30000);
+        }, retryDelayMs);
         retryHandle?.unref?.();
         expiryTimers.set(socket.id, retryHandle);
       }
@@ -154,12 +175,35 @@ export function createRealtimeServer(
     const uniqueSessionIds = Array.from(
       new Set(sockets.map((s) => s.data.principal.sessionId))
     );
-    const validMap = await batchCheckSessionsFn(uniqueSessionIds);
+    let validMap;
+    try {
+      validMap = await batchCheckSessionsFn(uniqueSessionIds);
+    } catch (err) {
+      logger.warn('socket.session_batch_recheck_failed', { error: err });
+      const nowMs = nowFn();
+      let disconnected = 0;
+      for (const socket of sockets) {
+        const knownExpiresMs = socket.data.principal?.expiresAt
+          ? new Date(socket.data.principal.expiresAt).getTime()
+          : 0;
+        if (socket.data?.revoked || Number.isNaN(knownExpiresMs) || knownExpiresMs <= nowMs) {
+          disconnectExpiredSocket(socket, 'Session expired');
+          disconnected += 1;
+        }
+      }
+      return { checked: sockets.length, disconnected, error: err.message };
+    }
+
     const nowMs = nowFn();
     let disconnected = 0;
 
     for (const socket of sockets) {
       const principal = socket.data.principal;
+      if (socket.data?.revoked) {
+        disconnectExpiredSocket(socket, 'Session revoked or expired');
+        disconnected += 1;
+        continue;
+      }
       const authExpiresAt = validMap.get(principal.sessionId);
       if (!authExpiresAt) {
         disconnectExpiredSocket(socket, 'Session revoked or expired');
@@ -214,25 +258,60 @@ export function createRealtimeServer(
         return;
       }
 
-      const expiresAt = principal.expiresAt
+      const initialExpiresAt = principal.expiresAt
         ? new Date(principal.expiresAt)
         : new Date(nowFn() + config.SESSION_TTL_MS);
+
+      if (Number.isNaN(initialExpiresAt.getTime()) || initialExpiresAt.getTime() <= nowFn()) {
+        next(new Error('Session expired or invalid'));
+        return;
+      }
 
       socket.data.principal = {
         userId: principal.userId.toString(),
         ownerId: principal.ownerId.toString(),
         sessionId: principal.sessionId,
-        expiresAt,
+        expiresAt: initialExpiresAt,
       };
+      socket.data.revoked = false;
+      handshakingSockets.set(socket.id, socket);
+      socket.once('disconnect', () => {
+        handshakingSockets.delete(socket.id);
+      });
+
+      // Recheck authoritative session validity immediately before granting room access
+      const authoritative = await checkSessionFn(principal.sessionId);
+      const recheckNowMs = nowFn();
+      if (!authoritative || !authoritative.expiresAt || socket.data.revoked) {
+        handshakingSockets.delete(socket.id);
+        next(new Error('Session expired or invalid'));
+        return;
+      }
+      const authExpiresMs = new Date(authoritative.expiresAt).getTime();
+      if (Number.isNaN(authExpiresMs) || authExpiresMs <= recheckNowMs) {
+        handshakingSockets.delete(socket.id);
+        next(new Error('Session expired or invalid'));
+        return;
+      }
+
+      socket.data.principal.expiresAt = new Date(authExpiresMs);
       next();
     } catch (err) {
+      handshakingSockets.delete(socket.id);
       logger.warn('socket.auth_error', { error: err });
       next(new Error('Authentication failed'));
     }
   });
 
   io.on('connection', (socket) => {
-    const { ownerId, sessionId } = socket.data.principal;
+    handshakingSockets.delete(socket.id);
+    const principal = socket.data?.principal;
+    if (!principal || socket.data?.revoked || !socket.connected) {
+      socket.disconnect(true);
+      return;
+    }
+
+    const { ownerId, sessionId } = principal;
     const room = `owner:${ownerId}`;
     socket.join(room);
     scheduleSessionExpiry(socket);
@@ -245,6 +324,7 @@ export function createRealtimeServer(
 
     socket.on('disconnect', (reason) => {
       clearExpiryTimer(socket.id);
+      handshakingSockets.delete(socket.id);
       logger.info('socket.disconnected', {
         socketId: socket.id,
         ownerId,
@@ -262,14 +342,25 @@ export function createRealtimeServer(
   }
 
   function disconnectRevokedSessions(revokedSessionId, userId = null, keepSessionId = null) {
-    for (const socket of io.sockets.sockets.values()) {
+    const targets = new Set([
+      ...io.sockets.sockets.values(),
+      ...handshakingSockets.values(),
+    ]);
+    for (const socket of targets) {
       const principal = socket.data?.principal;
       if (!principal) continue;
-      if (revokedSessionId && principal.sessionId === revokedSessionId) {
+      const matchesSession = revokedSessionId && principal.sessionId === revokedSessionId;
+      const matchesOtherUserSession =
+        userId && principal.userId === userId && principal.sessionId !== keepSessionId;
+      if (matchesSession || matchesOtherUserSession) {
+        socket.data.revoked = true;
         clearExpiryTimer(socket.id);
-        socket.disconnect(true);
-      } else if (userId && principal.userId === userId && principal.sessionId !== keepSessionId) {
-        clearExpiryTimer(socket.id);
+        handshakingSockets.delete(socket.id);
+        try {
+          socket.leave(`owner:${principal.ownerId}`);
+        } catch {
+          // Ignore leave errors during disconnect
+        }
         socket.disconnect(true);
       }
     }
@@ -284,6 +375,7 @@ export function createRealtimeServer(
       clearTimeout(handle);
     }
     expiryTimers.clear();
+    handshakingSockets.clear();
     await new Promise((resolve) => {
       io.close(() => resolve());
     });

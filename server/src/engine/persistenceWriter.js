@@ -122,13 +122,20 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
     // Step 3: Recency- and configVersion-guarded atomic Monitor cache update
     let updatedMonitor = null;
     let staleConfigVersion = false;
+    let staleOutOfOrder = false;
+    let monitorDeletedOrMissing = false;
     try {
-      const latestMonitor = await Monitor.findOne({
-        _id: monitorId,
-        deletedAt: null,
-      }).lean();
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const latestMonitor = await Monitor.findOne({
+          _id: monitorId,
+          deletedAt: null,
+        }).lean();
 
-      if (latestMonitor) {
+        if (!latestMonitor) {
+          monitorDeletedOrMissing = true;
+          break;
+        }
+
         if (latestMonitor.configVersion !== configVersion) {
           staleConfigVersion = true;
           logger.info('check.stale_config_cache_skipped', {
@@ -137,41 +144,47 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
             snapshotConfigVersion: configVersion,
             currentConfigVersion: latestMonitor.configVersion,
           });
-        } else {
-          const isMoreRecent =
-            !latestMonitor.lastCheckedAt || latestMonitor.lastCheckedAt <= checkedAt;
+          break;
+        }
 
-          if (isMoreRecent) {
-            const nextState = computeNextMonitorState(latestMonitor, outcome);
-            updatedMonitor = await Monitor.findOneAndUpdate(
-              {
-                _id: monitorId,
-                deletedAt: null,
-                configVersion,
-                $or: [{ lastCheckedAt: null }, { lastCheckedAt: { $lte: checkedAt } }],
-              },
-              {
-                $set: {
-                  currentStatus: nextState.currentStatus,
-                  lastCheckedAt: checkedAt,
-                  lastStatusCode: pingLogDoc.statusCode,
-                  lastResponseTime: pingLogDoc.responseTime,
-                  lastErrorMessage: pingLogDoc.errorMessage,
-                  consecutiveFailures: nextState.consecutiveFailures,
-                },
-              },
-              { returnDocument: 'after', lean: true }
-            );
-            if (!updatedMonitor) {
-              // Concurrent config edit or newer check won the atomic filter
-              const currentDoc = await Monitor.findOne({ _id: monitorId, deletedAt: null })
-                .select('configVersion')
-                .lean();
-              if (currentDoc && currentDoc.configVersion !== configVersion) {
-                staleConfigVersion = true;
-              }
-            }
-          }
+        if (latestMonitor.lastCheckedAt && latestMonitor.lastCheckedAt > checkedAt) {
+          staleOutOfOrder = true;
+          logger.info('check.out_of_order_cache_skipped', {
+            monitorId: monitorId.toString(),
+            checkId,
+            checkedAt: checkedAt.toISOString(),
+            lastCheckedAt: latestMonitor.lastCheckedAt.toISOString(),
+          });
+          break;
+        }
+
+        const nextState = computeNextMonitorState(latestMonitor, outcome);
+        const lastCheckedFilter = latestMonitor.lastCheckedAt
+          ? { lastCheckedAt: latestMonitor.lastCheckedAt }
+          : { lastCheckedAt: null };
+
+        updatedMonitor = await Monitor.findOneAndUpdate(
+          {
+            _id: monitorId,
+            deletedAt: null,
+            configVersion,
+            ...lastCheckedFilter,
+          },
+          {
+            $set: {
+              currentStatus: nextState.currentStatus,
+              lastCheckedAt: checkedAt,
+              lastStatusCode: pingLogDoc.statusCode,
+              lastResponseTime: pingLogDoc.responseTime,
+              lastErrorMessage: pingLogDoc.errorMessage,
+              consecutiveFailures: nextState.consecutiveFailures,
+            },
+          },
+          { returnDocument: 'after', lean: true }
+        );
+
+        if (updatedMonitor) {
+          break;
         }
       }
     } catch (err) {
@@ -182,11 +195,10 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
       });
     }
 
-    // Step 4: Broadcast monitor:status strictly after PingLog persistence succeeds
-    const effectiveCurrentStatus =
-      updatedMonitor?.currentStatus || monitorSnapshot.currentStatus || 'unknown';
+    // Step 4: Broadcast monitor:status strictly after PingLog and Monitor cache updates succeed
+    const effectiveCurrentStatus = updatedMonitor?.currentStatus ?? null;
 
-    if (broadcaster && !staleConfigVersion) {
+    if (broadcaster && updatedMonitor) {
       try {
         broadcaster.emitMonitorStatus(ownerId.toString(), {
           monitorId: monitorId.toString(),
@@ -198,8 +210,8 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
           errorType: pingLogDoc.errorType,
           errorMessage: pingLogDoc.errorMessage,
           checkedAt: checkedAt.toISOString(),
-          currentStatus: effectiveCurrentStatus,
-          consecutiveFailures: updatedMonitor?.consecutiveFailures ?? monitorSnapshot.consecutiveFailures ?? 0,
+          currentStatus: updatedMonitor.currentStatus,
+          consecutiveFailures: updatedMonitor.consecutiveFailures,
         });
       } catch (err) {
         logger.error('realtime.broadcast_failed', {
@@ -214,6 +226,9 @@ export function createPersistenceWriter({ broadcaster = null, sleepFn = sleep } 
       persisted: true,
       duplicate: false,
       staleConfig: staleConfigVersion,
+      staleOutOfOrder,
+      deletedOrMissing: monitorDeletedOrMissing,
+      broadcasted: Boolean(broadcaster && updatedMonitor),
       pingLogId: pingLogId.toString(),
       checkId,
       currentStatus: effectiveCurrentStatus,

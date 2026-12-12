@@ -44,34 +44,66 @@ export async function loginWithPassword({ email, password }) {
   const passwordValid = await bcrypt.compare(password, user.passwordHash);
   if (!passwordValid) {
     const failNow = new Date();
-    const incremented = await User.findOneAndUpdate(
-      { _id: user._id },
+    const candidateLockUntil = new Date(failNow.getTime() + AUTH_POLICY.LOCKOUT_DURATION_MS);
+    const updatedUser = await User.findOneAndUpdate(
       {
-        $inc: { failedLoginCount: 1 },
-        $set: { updatedAt: failNow },
+        _id: user._id,
+        $or: [{ lockedUntil: null }, { lockedUntil: { $lte: failNow } }],
       },
-      { returnDocument: 'after', lean: true }
+      [
+        {
+          $set: {
+            failedLoginCount: {
+              $add: [
+                {
+                  $cond: [
+                    {
+                      $and: [
+                        { $ne: ['$lockedUntil', null] },
+                        { $lte: ['$lockedUntil', failNow] },
+                      ],
+                    },
+                    0,
+                    '$failedLoginCount',
+                  ],
+                },
+                1,
+              ],
+            },
+            updatedAt: failNow,
+          },
+        },
+        {
+          $set: {
+            lockedUntil: {
+              $cond: [
+                { $gte: ['$failedLoginCount', AUTH_POLICY.LOCKOUT_THRESHOLD] },
+                candidateLockUntil,
+                null,
+              ],
+            },
+          },
+        },
+      ],
+      { returnDocument: 'after', lean: true, updatePipeline: true }
     );
 
-    const failCount = incremented?.failedLoginCount ?? (user.failedLoginCount || 0) + 1;
-    const isNowLocked = failCount >= AUTH_POLICY.LOCKOUT_THRESHOLD;
-    let effectiveLockedUntil = incremented?.lockedUntil || null;
-
-    if (isNowLocked) {
-      const candidateLockUntil = new Date(failNow.getTime() + AUTH_POLICY.LOCKOUT_DURATION_MS);
-      const lockedDoc = await User.findOneAndUpdate(
-        {
-          _id: user._id,
-          failedLoginCount: { $gte: AUTH_POLICY.LOCKOUT_THRESHOLD },
-          $or: [{ lockedUntil: null }, { lockedUntil: { $lte: failNow } }],
-        },
-        {
-          $set: { lockedUntil: candidateLockUntil, updatedAt: failNow },
-        },
-        { returnDocument: 'after', lean: true }
+    if (!updatedUser) {
+      const fresh = await User.findById(user._id).select('lockedUntil').lean();
+      const lockExpiry = fresh?.lockedUntil ? new Date(fresh.lockedUntil) : candidateLockUntil;
+      const remainingSeconds = Math.max(
+        1,
+        Math.ceil((lockExpiry.getTime() - failNow.getTime()) / 1000)
       );
-      effectiveLockedUntil = lockedDoc?.lockedUntil || effectiveLockedUntil || candidateLockUntil;
+      logger.warn('auth.login.locked', { userId: user._id.toString() });
+      throw lockedError(
+        'Account temporarily locked due to failed login attempts',
+        remainingSeconds
+      );
     }
+
+    const failCount = updatedUser.failedLoginCount;
+    const isNowLocked = Boolean(updatedUser.lockedUntil && updatedUser.lockedUntil > failNow);
 
     logger.warn('auth.login.failed', {
       userId: user._id.toString(),
@@ -82,7 +114,7 @@ export async function loginWithPassword({ email, password }) {
     if (isNowLocked) {
       const remainingSeconds = Math.max(
         1,
-        Math.ceil((new Date(effectiveLockedUntil).getTime() - failNow.getTime()) / 1000)
+        Math.ceil((new Date(updatedUser.lockedUntil).getTime() - failNow.getTime()) / 1000)
       );
       throw lockedError(
         'Account temporarily locked due to failed login attempts',
@@ -96,7 +128,15 @@ export async function loginWithPassword({ email, password }) {
   const clearedLock = await User.findOneAndUpdate(
     {
       _id: user._id,
-      $or: [{ lockedUntil: null }, { lockedUntil: { $lte: loginNow } }],
+      $or: [
+        {
+          lockedUntil: null,
+          failedLoginCount: { $lt: AUTH_POLICY.LOCKOUT_THRESHOLD },
+        },
+        {
+          lockedUntil: { $ne: null, $lte: loginNow },
+        },
+      ],
     },
     {
       $set: {

@@ -23,9 +23,11 @@ export function createScheduler({
   setIntervalFn = setInterval,
   clearIntervalFn = clearInterval,
 } = {}) {
-  const registry = new Map(); // monitorId -> { snapshot, nextSlotMs, timerHandle, active }
+  const registry = new Map(); // monitorId -> { snapshot, nextSlotMs, timerHandle, active, lastLogScanAtMs }
   let reconcileTimer = null;
+  let reconcileInFlight = null;
   let running = false;
+  let stopped = false;
   let ready = false;
   const metrics = {
     dispatchedCount: 0,
@@ -139,6 +141,7 @@ export function createScheduler({
       nextSlotMs,
       timerHandle: null,
       active: true,
+      lastLogScanAtMs: existing?.lastLogScanAtMs ?? now,
     });
 
     if (running) {
@@ -260,16 +263,72 @@ export function createScheduler({
     });
   }
 
+  function getMonitorScanLowerBoundMs(doc) {
+    if (doc.lastCheckedAt) {
+      const ts = new Date(doc.lastCheckedAt).getTime();
+      if (!Number.isNaN(ts)) return ts;
+    }
+    const entry = registry.get(doc._id.toString());
+    if (entry?.lastLogScanAtMs) {
+      return Math.max(0, entry.lastLogScanAtMs - 60000);
+    }
+    return null;
+  }
+
+  function monitorNeedsRepairCheck(doc, now) {
+    const entry = registry.get(doc._id.toString());
+    if (!entry) {
+      // Newly discovered / startup monitor: check once for un-reflected PingLogs
+      return true;
+    }
+    if (entry.snapshot.configVersion !== doc.configVersion) {
+      return true;
+    }
+    if (!doc.lastCheckedAt) {
+      return !entry.lastLogScanAtMs || now - entry.lastLogScanAtMs >= doc.interval * 1000;
+    }
+    const lastCheckedMs = new Date(doc.lastCheckedAt).getTime();
+    return Number.isNaN(lastCheckedMs) || now - lastCheckedMs >= doc.interval * 1000;
+  }
+
   async function fetchLatestPingLogsBatched(monitors) {
     const latestByMonitorId = new Map();
     if (monitors.length === 0) {
       return latestByMonitorId;
     }
 
-    for (let i = 0; i < monitors.length; i += RECONCILE_BATCH_SIZE) {
-      const batchIds = monitors.slice(i, i + RECONCILE_BATCH_SIZE).map((m) => m._id);
+    // Sort monitors with tighter checkedAt lower bounds first so healthy recent batches
+    // never widen their index scan window to older/unbounded monitors.
+    const ordered = [...monitors].sort((a, b) => {
+      const boundA = getMonitorScanLowerBoundMs(a) ?? -Infinity;
+      const boundB = getMonitorScanLowerBoundMs(b) ?? -Infinity;
+      return boundB - boundA;
+    });
+
+    for (let i = 0; i < ordered.length; i += RECONCILE_BATCH_SIZE) {
+      const batch = ordered.slice(i, i + RECONCILE_BATCH_SIZE);
+      const batchIds = batch.map((m) => m._id);
+      let batchMinBoundMs = Infinity;
+      let allBounded = true;
+
+      for (const m of batch) {
+        const bound = getMonitorScanLowerBoundMs(m);
+        if (bound === null) {
+          allBounded = false;
+          break;
+        }
+        if (bound < batchMinBoundMs) {
+          batchMinBoundMs = bound;
+        }
+      }
+
+      const matchStage =
+        allBounded && Number.isFinite(batchMinBoundMs)
+          ? { monitorId: { $in: batchIds }, checkedAt: { $gt: new Date(batchMinBoundMs) } }
+          : { monitorId: { $in: batchIds } };
+
       const rows = await PingLog.aggregate([
-        { $match: { monitorId: { $in: batchIds } } },
+        { $match: matchStage },
         { $sort: { monitorId: 1, checkedAt: -1, _id: -1 } },
         {
           $group: {
@@ -291,120 +350,153 @@ export function createScheduler({
     return latestByMonitorId;
   }
 
-  async function reconcileWithDatabase() {
-    try {
-      const activeMonitors = await Monitor.find({
-        isActive: true,
-        deletedAt: null,
-      }).lean();
+  async function runReconcilePass() {
+    const activeMonitors = await Monitor.find({
+      isActive: true,
+      deletedAt: null,
+    }).lean();
+    if (stopped) return;
 
-      const activeMap = new Map(activeMonitors.map((m) => [m._id.toString(), m]));
+    const activeMap = new Map(activeMonitors.map((m) => [m._id.toString(), m]));
 
-      // Remove monitors no longer active/live in DB
-      for (const monitorId of Array.from(registry.keys())) {
-        if (!activeMap.has(monitorId)) {
-          removeMonitor(monitorId, { abortInFlight: true });
-        }
+    // Remove monitors no longer active/live in DB
+    for (const monitorId of Array.from(registry.keys())) {
+      if (!activeMap.has(monitorId)) {
+        removeMonitor(monitorId, { abortInFlight: true });
       }
+    }
 
-      // Repair Monitor cache drift via bounded batched aggregation (avoids N+1 sequential queries)
-      const latestLogsMap = await fetchLatestPingLogsBatched(activeMonitors);
-      const bulkRepairs = [];
+    // Restrict PingLog drift inspection to monitors that actually need repair
+    const now = nowFn();
+    const monitorsNeedingRepair = activeMonitors.filter((doc) => monitorNeedsRepairCheck(doc, now));
+    const latestLogsMap = await fetchLatestPingLogsBatched(monitorsNeedingRepair);
+    if (stopped) return;
 
-      for (const doc of activeMonitors) {
-        const latestLog = latestLogsMap.get(doc._id.toString());
-        if (
-          latestLog &&
-          latestLog.configVersion === doc.configVersion &&
-          (!doc.lastCheckedAt || latestLog.checkedAt > doc.lastCheckedAt)
-        ) {
-          const nextState = computeNextMonitorState(doc, latestLog);
-          doc.currentStatus = nextState.currentStatus;
-          doc.lastCheckedAt = latestLog.checkedAt;
-          doc.lastStatusCode = latestLog.statusCode ?? null;
-          doc.lastResponseTime = latestLog.responseTime;
-          doc.lastErrorMessage = latestLog.errorMessage ?? null;
-          doc.consecutiveFailures = nextState.consecutiveFailures;
+    const scanCompletedAtMs = nowFn();
+    for (const doc of monitorsNeedingRepair) {
+      const existingEntry = registry.get(doc._id.toString());
+      if (existingEntry) {
+        existingEntry.lastLogScanAtMs = scanCompletedAtMs;
+      }
+    }
 
-          bulkRepairs.push({
-            updateOne: {
-              filter: {
-                _id: doc._id,
-                deletedAt: null,
-                configVersion: doc.configVersion,
-                $or: [{ lastCheckedAt: null }, { lastCheckedAt: { $lt: latestLog.checkedAt } }],
-              },
-              update: {
-                $set: {
-                  currentStatus: nextState.currentStatus,
-                  lastCheckedAt: latestLog.checkedAt,
-                  lastStatusCode: latestLog.statusCode ?? null,
-                  lastResponseTime: latestLog.responseTime,
-                  lastErrorMessage: latestLog.errorMessage ?? null,
-                  consecutiveFailures: nextState.consecutiveFailures,
-                },
+    const bulkRepairs = [];
+
+    for (const doc of monitorsNeedingRepair) {
+      const latestLog = latestLogsMap.get(doc._id.toString());
+      if (
+        latestLog &&
+        latestLog.configVersion === doc.configVersion &&
+        (!doc.lastCheckedAt || latestLog.checkedAt > doc.lastCheckedAt)
+      ) {
+        const nextState = computeNextMonitorState(doc, latestLog);
+        doc.currentStatus = nextState.currentStatus;
+        doc.lastCheckedAt = latestLog.checkedAt;
+        doc.lastStatusCode = latestLog.statusCode ?? null;
+        doc.lastResponseTime = latestLog.responseTime;
+        doc.lastErrorMessage = latestLog.errorMessage ?? null;
+        doc.consecutiveFailures = nextState.consecutiveFailures;
+
+        bulkRepairs.push({
+          updateOne: {
+            filter: {
+              _id: doc._id,
+              deletedAt: null,
+              configVersion: doc.configVersion,
+              $or: [{ lastCheckedAt: null }, { lastCheckedAt: { $lt: latestLog.checkedAt } }],
+            },
+            update: {
+              $set: {
+                currentStatus: nextState.currentStatus,
+                lastCheckedAt: latestLog.checkedAt,
+                lastStatusCode: latestLog.statusCode ?? null,
+                lastResponseTime: latestLog.responseTime,
+                lastErrorMessage: latestLog.errorMessage ?? null,
+                consecutiveFailures: nextState.consecutiveFailures,
               },
             },
-          });
-        }
-      }
-
-      if (bulkRepairs.length > 0) {
-        await Monitor.bulkWrite(bulkRepairs, { ordered: false });
-        logger.info('reconciler.cache_repaired', {
-          repairedCount: bulkRepairs.length,
+          },
         });
       }
-
-      // Identify missing monitors that are overdue vs future-due so overdue recovery staggers smoothly
-      const now = nowFn();
-      const missingEntries = [];
-      for (const [monitorId, doc] of activeMap.entries()) {
-        if (!registry.has(monitorId)) {
-          missingEntries.push(doc);
-        }
-      }
-
-      const overdueDocs = missingEntries.filter((doc) => {
-        if (!doc.lastCheckedAt) return true;
-        const dueMs = new Date(doc.lastCheckedAt).getTime() + doc.interval * 1000;
-        return Number.isNaN(dueMs) || dueMs <= now;
-      });
-      const overdueTotal = overdueDocs.length;
-      const overdueIndexMap = new Map(overdueDocs.map((doc, idx) => [doc._id.toString(), idx]));
-
-      // Add missing or repair configVersion drift
-      for (const [monitorId, doc] of activeMap.entries()) {
-        const entry = registry.get(monitorId);
-        if (!entry) {
-          registerMonitor(doc, {
-            respectLastCheckedAt: true,
-            overdueIndex: overdueIndexMap.get(monitorId) ?? 0,
-            overdueTotal: Math.max(1, overdueTotal),
-          });
-        } else if (entry.snapshot.configVersion !== doc.configVersion) {
-          const prev = entry.snapshot;
-          const targetChanged =
-            prev.url !== doc.url ||
-            prev.method !== doc.method ||
-            prev.timeout !== doc.timeout ||
-            prev.expectedStatus !== doc.expectedStatus;
-          if (targetChanged) {
-            handleMonitorUpdated(doc, 'target_or_active');
-          } else if (prev.interval !== doc.interval) {
-            handleMonitorUpdated(doc, 'interval_only');
-          } else {
-            entry.snapshot = { ...doc };
-          }
-        }
-      }
-    } catch (err) {
-      logger.error('scheduler.reconcile_failed', { error: err });
     }
+
+    if (bulkRepairs.length > 0) {
+      await Monitor.bulkWrite(bulkRepairs, { ordered: false });
+      if (stopped) return;
+      logger.info('reconciler.cache_repaired', {
+        repairedCount: bulkRepairs.length,
+      });
+    }
+
+    // Identify missing monitors that are overdue vs future-due so overdue recovery staggers smoothly
+    const scheduleNow = nowFn();
+    const missingEntries = [];
+    for (const [monitorId, doc] of activeMap.entries()) {
+      if (!registry.has(monitorId)) {
+        missingEntries.push(doc);
+      }
+    }
+
+    const overdueDocs = missingEntries.filter((doc) => {
+      if (!doc.lastCheckedAt) return true;
+      const dueMs = new Date(doc.lastCheckedAt).getTime() + doc.interval * 1000;
+      return Number.isNaN(dueMs) || dueMs <= scheduleNow;
+    });
+    const overdueTotal = overdueDocs.length;
+    const overdueIndexMap = new Map(overdueDocs.map((doc, idx) => [doc._id.toString(), idx]));
+
+    // Add missing or repair configVersion drift
+    for (const [monitorId, doc] of activeMap.entries()) {
+      const entry = registry.get(monitorId);
+      if (!entry) {
+        registerMonitor(doc, {
+          respectLastCheckedAt: true,
+          overdueIndex: overdueIndexMap.get(monitorId) ?? 0,
+          overdueTotal: Math.max(1, overdueTotal),
+        });
+        const createdEntry = registry.get(monitorId);
+        if (createdEntry) {
+          createdEntry.lastLogScanAtMs = scanCompletedAtMs;
+        }
+      } else if (entry.snapshot.configVersion !== doc.configVersion) {
+        const prev = entry.snapshot;
+        const targetChanged =
+          prev.url !== doc.url ||
+          prev.method !== doc.method ||
+          prev.timeout !== doc.timeout ||
+          prev.expectedStatus !== doc.expectedStatus;
+        if (targetChanged) {
+          handleMonitorUpdated(doc, 'target_or_active');
+        } else if (prev.interval !== doc.interval) {
+          handleMonitorUpdated(doc, 'interval_only');
+        } else {
+          entry.snapshot = { ...doc };
+        }
+      }
+    }
+  }
+
+  async function reconcileWithDatabase() {
+    if (reconcileInFlight) {
+      return reconcileInFlight;
+    }
+
+    reconcileInFlight = (async () => {
+      try {
+        await runReconcilePass();
+      } catch (err) {
+        logger.error('scheduler.reconcile_failed', { error: err });
+      } finally {
+        reconcileInFlight = null;
+      }
+    })();
+
+    return reconcileInFlight;
   }
 
   async function start() {
     if (running) return;
+    stopped = false;
     running = true;
     executor.resetForRestart();
     await reconcileWithDatabase();
@@ -420,10 +512,14 @@ export function createScheduler({
 
   async function stop(graceMs = 10000) {
     running = false;
+    stopped = true;
     ready = false;
     if (reconcileTimer) {
       clearIntervalFn(reconcileTimer);
       reconcileTimer = null;
+    }
+    if (reconcileInFlight) {
+      await reconcileInFlight.catch(() => {});
     }
     for (const entry of registry.values()) {
       entry.active = false;

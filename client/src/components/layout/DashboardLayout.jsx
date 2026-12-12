@@ -1,7 +1,8 @@
 import React, { Suspense, useEffect, useState } from 'react';
-import { Outlet } from 'react-router-dom';
+import { Outlet, useLocation } from 'react-router-dom';
 import { useRealtimeStatus } from '../../hooks/useRealtimeStatus.js';
 import { ScreenReaderStatus } from '../accessibility/ScreenReaderStatus.jsx';
+import { ErrorBoundary } from '../feedback/ErrorBoundary.jsx';
 import { LoadingState } from '../feedback/LoadingState.jsx';
 import { ApplicationHeader } from './ApplicationHeader.jsx';
 import { ApplicationSidebar } from './ApplicationSidebar.jsx';
@@ -16,6 +17,7 @@ function isTabletCollapseWidth() {
 
 export function DashboardLayout() {
   const { statusAnnouncement } = useRealtimeStatus();
+  const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => isTabletCollapseWidth());
   const [manualOverride, setManualOverride] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -61,9 +63,11 @@ export function DashboardLayout() {
       <div className="pw-workspace">
         <ApplicationHeader onOpenMobileNav={() => setMobileOpen(true)} />
         <main id="main-content" className="pw-main" tabIndex={-1}>
-          <Suspense fallback={<LoadingState label="Loading view" rows={5} />}>
-            <Outlet />
-          </Suspense>
+          <ErrorBoundary variant="embedded" resetKey={location.pathname}>
+            <Suspense fallback={<LoadingState label="Loading view" rows={5} />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </main>
       </div>
 
