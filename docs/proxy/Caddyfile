@@ -1,0 +1,20 @@
+# PulseWatch Caddy Reverse Proxy Configuration (Single-Hop Automatic HTTPS + WSS)
+# Aligned with TRUST_PROXY=1 on the PulseWatch Express backend.
+# Replace `monitor.example.com` with your staging/production domain.
+
+monitor.example.com {
+	encode gzip zstd
+
+	request_body {
+		max_size 128KB
+	}
+
+	reverse_proxy 127.0.0.1:5000 {
+		# Caddy automatically forwards X-Forwarded-For, X-Forwarded-Proto,
+		# X-Forwarded-Host, and negotiates WebSocket (WSS) upgrades for /socket.io/.
+		header_up X-Real-IP {remote_host}
+		transport http {
+			versions h1
+		}
+	}
+}

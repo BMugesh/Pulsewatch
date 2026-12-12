@@ -1,0 +1,60 @@
+# Render Blueprint — PulseWatch Staging (Combined Single-Instance Web Service)
+# Preserves PulseWatch architecture decisions (D1, D6 single-scheduler, SameSite=Lax + Sec-Fetch-Site CSRF, CSP 'self').
+# Sensitive or environment-specific values use `sync: false` and must be entered in the Render Dashboard.
+
+services:
+  - type: web
+    name: pulsewatch-staging
+    runtime: node
+    plan: free
+    numInstances: 1
+    # Match region to your MongoDB Atlas cluster region when configuring in Render Dashboard (e.g., singapore, oregon, frankfurt)
+    # region: singapore
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /health
+    # Options: commit | checksPass | off (`commit` triggers staging deploy on push without requiring external CI checks)
+    autoDeployTrigger: commit
+    envVars:
+      - key: NODE_VERSION
+        value: "24.12.0"
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: CSP_REPORT_ONLY
+        value: "false"
+      - key: CLIENT_ORIGIN
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: MONGO_TLS
+        value: "true"
+      - key: MONGO_POOL_MAX
+        value: "25"
+      - key: MONGO_POOL_MIN
+        value: "5"
+      - key: MONGO_CONNECT_TIMEOUT_MS
+        value: "10000"
+      - key: MONGO_SERVER_SELECTION_TIMEOUT_MS
+        value: "15000"
+      - key: MONGO_SOCKET_TIMEOUT_MS
+        value: "45000"
+      - key: MONGO_HEARTBEAT_FREQUENCY_MS
+        value: "10000"
+      - key: SESSION_SECRET
+        sync: false
+      - key: SESSION_COOKIE_NAME
+        value: pw_session
+      - key: SESSION_TTL_MS
+        value: "604800000"
+      - key: SCHEDULER_ENABLED
+        value: "true"
+      - key: EXECUTOR_MAX_CONCURRENT
+        value: "50"
+      - key: EXECUTOR_QUEUE_MAX
+        value: "100"
+      - key: SHUTDOWN_GRACE_MS
+        value: "10000"
+      - key: MAX_MONITORS_PER_OWNER
+        value: "500"

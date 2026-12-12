@@ -1,0 +1,168 @@
+import {
+  MONITOR_METHODS_ENUM,
+  MONITOR_STATUS_ENUM,
+  PINGLOG_STATUS_ENUM,
+  PINGLOG_ERROR_TYPES,
+  MONITOR_LIMITS,
+} from '../config/constants.js';
+
+export const usersJsonSchema = {
+  bsonType: 'object',
+  required: [
+    '_id',
+    'email',
+    'passwordHash',
+    'role',
+    'failedLoginCount',
+    'lockedUntil',
+    'createdAt',
+    'updatedAt',
+  ],
+  additionalProperties: false,
+  properties: {
+    _id: { bsonType: 'objectId' },
+    email: { bsonType: 'string', minLength: 3, maxLength: 320 },
+    passwordHash: { bsonType: 'string', minLength: 20, maxLength: 255 },
+    role: { enum: ['admin'] },
+    failedLoginCount: { bsonType: 'int', minimum: 0 },
+    lockedUntil: { bsonType: ['date', 'null'] },
+    createdAt: { bsonType: 'date' },
+    updatedAt: { bsonType: 'date' },
+  },
+};
+
+export const sessionsJsonSchema = {
+  bsonType: 'object',
+  required: ['_id', 'sidHash', 'userId', 'ownerId', 'expiresAt', 'createdAt', 'lastActivityAt'],
+  additionalProperties: false,
+  properties: {
+    _id: { bsonType: 'objectId' },
+    sidHash: { bsonType: 'string', minLength: 64, maxLength: 64 },
+    userId: { bsonType: 'objectId' },
+    ownerId: { bsonType: 'objectId' },
+    expiresAt: { bsonType: 'date' },
+    createdAt: { bsonType: 'date' },
+    lastActivityAt: { bsonType: 'date' },
+  },
+};
+
+export const monitorsJsonSchema = {
+  bsonType: 'object',
+  required: [
+    '_id',
+    'ownerId',
+    'name',
+    'url',
+    'method',
+    'interval',
+    'timeout',
+    'expectedStatus',
+    'isActive',
+    'currentStatus',
+    'lastCheckedAt',
+    'lastStatusCode',
+    'lastResponseTime',
+    'lastErrorMessage',
+    'consecutiveFailures',
+    'configVersion',
+    'deletedAt',
+    'createdAt',
+    'updatedAt',
+  ],
+  additionalProperties: false,
+  properties: {
+    _id: { bsonType: 'objectId' },
+    ownerId: { bsonType: 'objectId' },
+    name: {
+      bsonType: 'string',
+      minLength: MONITOR_LIMITS.NAME_MIN,
+      maxLength: MONITOR_LIMITS.NAME_MAX,
+    },
+    url: {
+      bsonType: 'string',
+      minLength: 10,
+      maxLength: MONITOR_LIMITS.URL_MAX,
+    },
+    method: { enum: MONITOR_METHODS_ENUM },
+    interval: {
+      bsonType: 'int',
+      minimum: MONITOR_LIMITS.INTERVAL_MIN,
+      maximum: MONITOR_LIMITS.INTERVAL_MAX,
+    },
+    timeout: {
+      bsonType: 'int',
+      minimum: MONITOR_LIMITS.TIMEOUT_MIN,
+      maximum: MONITOR_LIMITS.TIMEOUT_MAX,
+    },
+    expectedStatus: {
+      bsonType: 'int',
+      minimum: MONITOR_LIMITS.STATUS_MIN,
+      maximum: MONITOR_LIMITS.STATUS_MAX,
+    },
+    isActive: { bsonType: 'bool' },
+    currentStatus: { enum: MONITOR_STATUS_ENUM },
+    lastCheckedAt: { bsonType: ['date', 'null'] },
+    lastStatusCode: {
+      bsonType: ['int', 'null'],
+      minimum: MONITOR_LIMITS.STATUS_MIN,
+      maximum: MONITOR_LIMITS.STATUS_MAX,
+    },
+    lastResponseTime: { bsonType: ['int', 'null'], minimum: 0 },
+    lastErrorMessage: {
+      bsonType: ['string', 'null'],
+      maxLength: MONITOR_LIMITS.ERROR_MESSAGE_MAX,
+    },
+    consecutiveFailures: { bsonType: 'int', minimum: 0 },
+    configVersion: { bsonType: 'int', minimum: 1 },
+    deletedAt: { bsonType: ['date', 'null'] },
+    createdAt: { bsonType: 'date' },
+    updatedAt: { bsonType: 'date' },
+  },
+};
+
+export const pingLogsJsonSchema = {
+  bsonType: 'object',
+  required: [
+    '_id',
+    'monitorId',
+    'ownerId',
+    'checkId',
+    'status',
+    'statusCode',
+    'responseTime',
+    'errorType',
+    'errorMessage',
+    'checkedAt',
+    'metadata',
+    'configVersion',
+  ],
+  additionalProperties: false,
+  properties: {
+    _id: { bsonType: 'objectId' },
+    monitorId: { bsonType: 'objectId' },
+    ownerId: { bsonType: 'objectId' },
+    checkId: { bsonType: 'string', minLength: 64, maxLength: 64 },
+    status: { enum: PINGLOG_STATUS_ENUM },
+    statusCode: {
+      bsonType: ['int', 'null'],
+      minimum: MONITOR_LIMITS.STATUS_MIN,
+      maximum: MONITOR_LIMITS.STATUS_MAX,
+    },
+    responseTime: { bsonType: 'int', minimum: 0 },
+    errorType: { enum: [...PINGLOG_ERROR_TYPES, null] },
+    errorMessage: {
+      bsonType: ['string', 'null'],
+      maxLength: MONITOR_LIMITS.ERROR_MESSAGE_MAX,
+    },
+    checkedAt: { bsonType: 'date' },
+    metadata: {
+      bsonType: ['object', 'null'],
+      additionalProperties: false,
+      properties: {
+        finalHost: { bsonType: 'string', maxLength: 255 },
+        redirectCount: { bsonType: 'int', minimum: 0, maximum: 10 },
+      },
+    },
+    configVersion: { bsonType: 'int', minimum: 1 },
+  },
+};

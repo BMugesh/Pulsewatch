@@ -1,0 +1,34 @@
+{
+  "name": "pulsewatch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "PulseWatch API Endpoint Monitoring Platform",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "workspaces": [
+    "server",
+    "client"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,client -c blue,green \"npm --workspace=server run dev\" \"npm --workspace=client run dev\"",
+    "demo": "concurrently -n server,client -c blue,green \"npm --workspace=server run demo\" \"npm --workspace=client run dev\"",
+    "dev:server": "npm --workspace=server run dev",
+    "dev:client": "npm --workspace=client run dev",
+    "build": "npm --workspace=client run build",
+    "start": "npm --workspace=server run start",
+    "seed:admin": "npm --workspace=server run seed:admin",
+    "test": "npm --workspace=server test && npm --workspace=client test",
+    "test:server": "npm --workspace=server test",
+    "test:client": "npm --workspace=client test",
+    "lint": "npm --workspace=server run lint && npm --workspace=client run lint"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "config": {
+    "mongodbMemoryServer": {
+      "version": "7.0.24"
+    }
+  }
+}

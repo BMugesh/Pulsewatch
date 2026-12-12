@@ -1,0 +1,83 @@
+:root {
+  /* Facet Smoked-Glass Design System */
+  --pw-bg: #050507;
+  --pw-sidebar-bg: #0b0c10;
+  --pw-surface: #111216;
+  --pw-surface-elevated: #17171b;
+  --pw-surface-glass: rgba(17, 18, 22, 0.78);
+  --pw-surface-glass-strong: rgba(23, 23, 27, 0.88);
+  --pw-surface-subtle: rgba(255, 255, 255, 0.04);
+  --pw-surface-hover: rgba(255, 255, 255, 0.07);
+
+  --pw-border: rgba(255, 255, 255, 0.09);
+  --pw-border-strong: rgba(255, 255, 255, 0.16);
+  --pw-border-highlight: rgba(255, 255, 255, 0.22);
+
+  --pw-text: #dcdce0;
+  --pw-text-muted: rgba(255, 255, 255, 0.6);
+  --pw-text-subtle: rgba(255, 255, 255, 0.35);
+
+  /* Accent & Status Colors */
+  --pw-green: #36d67e;
+  --pw-green-bg: rgba(54, 214, 126, 0.12);
+  --pw-green-border: rgba(54, 214, 126, 0.32);
+
+  --pw-lavender: #b9abff;
+  --pw-lavender-bg: rgba(185, 171, 255, 0.12);
+  --pw-lavender-border: rgba(185, 171, 255, 0.32);
+
+  --pw-red: #e5484d;
+  --pw-red-bg: rgba(229, 72, 77, 0.13);
+  --pw-red-border: rgba(229, 72, 77, 0.36);
+
+  --pw-amber: #e5a93d;
+  --pw-amber-bg: rgba(229, 169, 61, 0.13);
+  --pw-amber-border: rgba(229, 169, 61, 0.35);
+
+  --pw-blue: #5299d8;
+  --pw-blue-bg: rgba(82, 153, 216, 0.13);
+  --pw-blue-border: rgba(82, 153, 216, 0.34);
+
+  --pw-paused-bg: rgba(255, 255, 255, 0.06);
+  --pw-paused-text: rgba(255, 255, 255, 0.6);
+  --pw-paused-border: rgba(255, 255, 255, 0.12);
+
+  /* Semantic Aliases */
+  --pw-primary: var(--pw-green);
+  --pw-primary-hover: #2ec070;
+  --pw-primary-contrast: #050507;
+
+  --pw-up-bg: var(--pw-green-bg);
+  --pw-up-text: var(--pw-green);
+  --pw-up-border: var(--pw-green-border);
+
+  --pw-down-bg: var(--pw-red-bg);
+  --pw-down-text: #ff7c80;
+  --pw-down-border: var(--pw-red-border);
+
+  --pw-warn-bg: var(--pw-amber-bg);
+  --pw-warn-text: #f3c162;
+  --pw-warn-border: var(--pw-amber-border);
+
+  --pw-unknown-bg: rgba(185, 171, 255, 0.08);
+  --pw-unknown-text: var(--pw-lavender);
+  --pw-unknown-border: rgba(185, 171, 255, 0.25);
+
+  --pw-focus-ring: 0 0 0 2px rgba(185, 171, 255, 0.55);
+  --pw-shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.35);
+  --pw-shadow-md: 0 12px 36px rgba(0, 0, 0, 0.5);
+  --pw-glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+
+  --pw-font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --pw-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --pw-radius-sm: 6px;
+  --pw-radius-md: 10px;
+  --pw-radius-lg: 14px;
+
+  --pw-sidebar-width: 250px;
+  --pw-sidebar-collapsed-width: 68px;
+  --pw-header-height: 60px;
+
+  --pw-transition: 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
