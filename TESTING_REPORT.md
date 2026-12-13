@@ -74,7 +74,7 @@
 ## 5. Untested / Out-of-Scope Areas (Clearly Distinguished)
 
 - **Not Executed in This Session (Manual / External Infrastructure):**
-  - Live MongoDB Atlas cluster & Render staging deployment (`https://pulsewatch-staging.onrender.com/`) — no live deployment credentials/services were invoked in this local session.
+  - Live Render staging deployment (`https://pulsewatch-staging.onrender.com/`) — public unauthenticated endpoints (`/`, `/health`, `/health/live`, `/api/auth/me`) responded (`200` / `401`) on `2026-12-13`, but authenticated end-to-end staging flows, live MongoDB Atlas access, and the deployed commit SHA (`DEPLOYED_COMMIT_UNVERIFIED`) remain unverified because staging credentials were unavailable.
   - Real-browser GPU WebGL rendering & hardware `webglcontextlost` events (client tests run in `jsdom` with a mocked Three.js harness).
   - Long-running soak test (`npm --workspace=server run reliability:soak`) — not re-run in this session (documented in `RELIABILITY_TEST_REPORT.md`).
 - **Remaining Automated Coverage Gaps:**
