@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import bcrypt from 'bcryptjs';
 import { AUTH_POLICY } from '../config/constants.js';
 import { getConfig } from '../config/env.js';
@@ -60,7 +62,7 @@ export async function seedAdmin({ email, password, resetPassword = false } = {})
 
 const isCli =
   process.argv[1] &&
-  import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop());
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
 
 if (isCli) {
   (async () => {

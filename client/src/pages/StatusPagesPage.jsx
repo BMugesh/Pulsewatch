@@ -31,9 +31,11 @@ export function StatusPagesPage() {
       <GlassCard
         title="Live Service Status Summary"
         subtitle={
-          fleetQuery.data?.uptimePct !== null && fleetQuery.data?.uptimePct !== undefined
-            ? `7-day fleet uptime: ${fleetQuery.data.uptimePct}%`
-            : '7-day fleet uptime awaiting check data'
+          fleetQuery.error
+            ? '7-day fleet uptime unavailable'
+            : fleetQuery.data?.uptimePct !== null && fleetQuery.data?.uptimePct !== undefined
+              ? `7-day fleet uptime: ${fleetQuery.data.uptimePct}%`
+              : '7-day fleet uptime awaiting check data'
         }
       >
         {monitorsQuery.error ? (

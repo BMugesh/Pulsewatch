@@ -41,6 +41,7 @@ export function MonitorDetailPage() {
   const detailQuery = useMonitorDetail(id);
   const statsQuery = useMonitorStats(id, statsWindow);
   const incidentsQuery = useMonitorIncidents(id);
+  const chartLogsQuery = useMonitorLogs(id, { limit: 100 });
   const logsQuery = useMonitorLogs(id, { status: logStatusFilter, limit: 50 });
 
   const toggleMutation = useToggleMonitorActive();
@@ -229,12 +230,12 @@ export function MonitorDetailPage() {
                 </div>
               </div>
             </div>
-            <UptimeBar logs={logsQuery.rows} />
+            <UptimeBar logs={chartLogsQuery.rows} />
           </div>
         )}
       </GlassCard>
 
-      <ResponseTimeChart logs={logsQuery.rows} />
+      <ResponseTimeChart logs={chartLogsQuery.rows} />
 
       <GlassCard title="Incidents (Last 30 Days)">
         <IncidentList
@@ -273,6 +274,7 @@ export function MonitorDetailPage() {
               className="pw-btn pw-btn-sm"
               onClick={() => {
                 clearHistoryStale(id);
+                chartLogsQuery.refetch();
                 logsQuery.refetch();
               }}
             >

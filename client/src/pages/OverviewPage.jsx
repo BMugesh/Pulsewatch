@@ -197,7 +197,10 @@ export function OverviewPage() {
           <div className="pw-actions-row">
             <SearchBar
               value={searchQuery}
-              onChange={setSearchQuery}
+              onChange={(val) => {
+                setSearchQuery(val);
+                setTablePage(1);
+              }}
               placeholder="Filter endpoints..."
               style={{ width: 210 }}
             />
@@ -205,7 +208,10 @@ export function OverviewPage() {
               aria-label="Filter endpoints by status"
               className="pw-select"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setTablePage(1);
+              }}
             >
               <option value="">All states</option>
               <option value="up">Operational (Up)</option>

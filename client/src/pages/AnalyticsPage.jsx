@@ -3,13 +3,13 @@ import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxi
 import { ResponseTimeChart } from '../components/charts/ResponseTimeChart.jsx';
 import { StatusDistributionChart } from '../components/charts/StatusDistributionChart.jsx';
 import { ErrorState } from '../components/feedback/ErrorState.jsx';
+import { InlineAlert } from '../components/feedback/InlineAlert.jsx';
 import { LoadingState } from '../components/feedback/LoadingState.jsx';
 import { IncidentList } from '../components/history/IncidentList.jsx';
 import { PageHeader } from '../components/layout/PageHeader.jsx';
 import { DateRangeSelector } from '../components/ui/DateRangeSelector.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
 import { MetricCard } from '../components/ui/MetricCard.jsx';
-import { useActivity } from '../hooks/useActivity.js';
 import { useFleetUptime } from '../hooks/useFleetUptime.js';
 import { useMonitorIncidents } from '../hooks/useIncidents.js';
 import { useMonitorLogs } from '../hooks/useMonitorLogs.js';
@@ -23,7 +23,6 @@ export function AnalyticsPage() {
 
   const monitorsQuery = useAllMonitors();
   const fleetQuery = useFleetUptime(windowRange);
-  const activityQuery = useActivity({ limit: 200 });
 
   const monitors = useMemo(() => monitorsQuery.data?.data || [], [monitorsQuery.data]);
   const effectiveMonitorId = selectedMonitorId || monitors[0]?.id || '';
@@ -32,30 +31,26 @@ export function AnalyticsPage() {
   const logsQuery = useMonitorLogs(effectiveMonitorId, { limit: 100 });
   const incidentsQuery = useMonitorIncidents(effectiveMonitorId, { limit: 50 });
 
-  const activityItems = useMemo(() => activityQuery.data?.data || [], [activityQuery.data]);
-
-  // HTTP Status Code distribution from real PingLogs of selected endpoint (or fleet activity)
+  // HTTP Status Code distribution from real PingLogs of selected endpoint
   const statusDistribution = useMemo(() => {
-    const source = logsQuery.rows.length > 0 ? logsQuery.rows : activityItems;
     const buckets = new Map();
-    for (const item of source) {
+    for (const item of logsQuery.rows) {
       const code = item.statusCode ? `${item.statusCode}` : item.errorType || 'network_error';
       buckets.set(code, (buckets.get(code) || 0) + 1);
     }
     return Array.from(buckets.entries()).map(([code, count]) => ({ code, count }));
-  }, [logsQuery.rows, activityItems]);
+  }, [logsQuery.rows]);
 
   // Failure breakdown by errorType
   const failureBreakdown = useMemo(() => {
-    const source = logsQuery.rows.length > 0 ? logsQuery.rows : activityItems;
     const counts = new Map();
-    for (const item of source) {
+    for (const item of logsQuery.rows) {
       if (item.status !== 'failure') continue;
       const errType = item.errorType || 'other';
       counts.set(errType, (counts.get(errType) || 0) + 1);
     }
     return Array.from(counts.entries()).map(([errorType, count]) => ({ errorType, count }));
-  }, [logsQuery.rows, activityItems]);
+  }, [logsQuery.rows]);
 
   const stats = statsQuery.data;
   const fleet = fleetQuery.data;
@@ -85,6 +80,12 @@ export function AnalyticsPage() {
           </>
         }
       />
+
+      {fleetQuery.error || statsQuery.error || logsQuery.error ? (
+        <InlineAlert variant="error" title="Partial analytics load failure">
+          {fleetQuery.error?.message || statsQuery.error?.message || logsQuery.error?.message}
+        </InlineAlert>
+      ) : null}
 
       {/* Fleet + Selected Endpoint Summary KPIs */}
       <div className="pw-kpi-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>

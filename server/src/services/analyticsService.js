@@ -83,7 +83,15 @@ const incidentsQuerySchema = z
   })
   .strict();
 
+const ISO_8601_TIMESTAMP_RE =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
 function parseIsoDateParam(value, fieldName) {
+  if (typeof value !== 'string' || !ISO_8601_TIMESTAMP_RE.test(value)) {
+    throw validationError('Validation failed', [
+      { field: fieldName, message: `${fieldName} must be a valid UTC ISO-8601 timestamp` },
+    ]);
+  }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
     throw validationError('Validation failed', [
@@ -379,17 +387,12 @@ export function createAnalyticsService({ executor = null } = {}) {
     const cursorIdStr = cursorBound ? cursorBound.id.toString() : null;
     const now = new Date();
 
-    const latestOverallCheck = await PingLog.findOne({ monitorId: monitor._id })
-      .sort({ checkedAt: -1, _id: -1 })
-      .select('_id status checkedAt')
-      .lean();
-
     const collected = [];
     let pendingRun = null;
     let nextSuccessAfterPending = null;
     let seenAnySuccess = false;
 
-    const finalizePendingRun = (truncatedAtStart) => {
+    const finalizePendingRun = async (truncatedAtStart) => {
       if (!pendingRun) return;
       const run = pendingRun;
       pendingRun = null;
@@ -398,15 +401,21 @@ export function createAnalyticsService({ executor = null } = {}) {
       let ongoing = false;
 
       if (!seenAnySuccess) {
-        const reachesLatest =
-          !latestOverallCheck ||
-          String(latestOverallCheck._id) === String(run._lastLogId);
-        if (reachesLatest) {
-          ongoing = true;
-          endedAt = null;
-        } else if (latestOverallCheck.status === 'success') {
+        const nextSuccessOverall = await PingLog.findOne({
+          monitorId: monitor._id,
+          status: 'success',
+          $or: [
+            { checkedAt: { $gt: run._lastLogCheckedAt } },
+            { checkedAt: run._lastLogCheckedAt, _id: { $gt: run._lastLogId } },
+          ],
+        })
+          .sort({ checkedAt: 1, _id: 1 })
+          .select('checkedAt')
+          .lean();
+
+        if (nextSuccessOverall) {
           ongoing = false;
-          endedAt = latestOverallCheck.checkedAt;
+          endedAt = nextSuccessOverall.checkedAt;
         } else {
           ongoing = true;
           endedAt = null;
@@ -462,6 +471,7 @@ export function createAnalyticsService({ executor = null } = {}) {
               firstErrorType: log.errorType || 'other',
               lastStatusCode: log.statusCode ?? null,
               _lastLogId: log._id,
+              _lastLogCheckedAt: log.checkedAt,
             };
           } else {
             pendingRun.failureCount += 1;
@@ -470,7 +480,7 @@ export function createAnalyticsService({ executor = null } = {}) {
           }
         } else if (log.status === 'success') {
           if (pendingRun) {
-            finalizePendingRun(false);
+            await finalizePendingRun(false);
             if (collected.length > query.limit) {
               break;
             }
@@ -484,7 +494,7 @@ export function createAnalyticsService({ executor = null } = {}) {
     }
 
     if (pendingRun && collected.length <= query.limit) {
-      finalizePendingRun(true);
+      await finalizePendingRun(true);
     }
 
     const hasNextPage = collected.length > query.limit;
@@ -632,59 +642,45 @@ export function createAnalyticsService({ executor = null } = {}) {
     }
 
     const monitorMap = new Map(liveMonitors.map((m) => [m._id.toString(), m]));
+    const liveMonitorIds = liveMonitors.map((m) => m._id);
+    const cursorState = query.cursor ? decodeKeysetCursor(query.cursor) : null;
 
-    const items = [];
-    let cursorState = query.cursor ? decodeKeysetCursor(query.cursor) : null;
-    const batchSize = Math.min(200, Math.max(query.limit * 2, 50));
-    let exhausted = false;
-
-    // Fetch in bounded chunks excluding soft-deleted monitors
-    for (let rounds = 0; rounds < 5 && items.length <= query.limit && !exhausted; rounds += 1) {
-      const filter = { ownerId };
-      if (query.status) {
-        filter.status = query.status;
-      }
-      if (cursorState) {
-        filter.$or = [
-          { checkedAt: { $lt: cursorState.timestamp } },
-          { checkedAt: cursorState.timestamp, _id: { $lt: cursorState.id } },
-        ];
-      }
-
-      const batch = await PingLog.find(filter)
-        .sort({ checkedAt: -1, _id: -1 })
-        .limit(batchSize)
-        .lean();
-
-      if (batch.length < batchSize) {
-        exhausted = true;
-      }
-
-      for (const row of batch) {
-        cursorState = { timestamp: row.checkedAt, id: row._id };
-        const monitor = monitorMap.get(row.monitorId.toString());
-        if (!monitor) {
-          continue; // Excluded: monitor soft-deleted
-        }
-        items.push({
-          pingLogId: row._id.toString(),
-          checkId: row.checkId,
-          monitorId: row.monitorId.toString(),
-          monitorName: monitor.name,
-          status: row.status,
-          statusCode: row.statusCode ?? null,
-          responseTime: row.responseTime,
-          errorType: row.errorType ?? null,
-          currentStatus: monitor.currentStatus,
-          checkedAt: row.checkedAt.toISOString(),
-          _cursorTs: row.checkedAt,
-          _cursorId: row._id,
-        });
-        if (items.length > query.limit) {
-          break;
-        }
-      }
+    const filter = {
+      ownerId,
+      monitorId: { $in: liveMonitorIds },
+    };
+    if (query.status) {
+      filter.status = query.status;
     }
+    if (cursorState) {
+      filter.$or = [
+        { checkedAt: { $lt: cursorState.timestamp } },
+        { checkedAt: cursorState.timestamp, _id: { $lt: cursorState.id } },
+      ];
+    }
+
+    const rows = await PingLog.find(filter)
+      .sort({ checkedAt: -1, _id: -1 })
+      .limit(query.limit + 1)
+      .lean();
+
+    const items = rows.map((row) => {
+      const monitor = monitorMap.get(row.monitorId.toString());
+      return {
+        pingLogId: row._id.toString(),
+        checkId: row.checkId,
+        monitorId: row.monitorId.toString(),
+        monitorName: monitor.name,
+        status: row.status,
+        statusCode: row.statusCode ?? null,
+        responseTime: row.responseTime,
+        errorType: row.errorType ?? null,
+        currentStatus: monitor.currentStatus,
+        checkedAt: row.checkedAt.toISOString(),
+        _cursorTs: row.checkedAt,
+        _cursorId: row._id,
+      };
+    });
 
     const hasNextPage = items.length > query.limit;
     const page = hasNextPage ? items.slice(0, query.limit) : items;

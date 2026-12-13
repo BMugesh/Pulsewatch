@@ -79,6 +79,7 @@ export function RealtimeProvider({
     queryClient.invalidateQueries({ queryKey: ['summary', ownerId] });
     queryClient.invalidateQueries({ queryKey: ['fleetUptime', ownerId] });
     queryClient.invalidateQueries({ queryKey: ['activity', ownerId] });
+    queryClient.invalidateQueries({ queryKey: ['history', ownerId] });
     queryClient.invalidateQueries({ queryKey: ['monitors', ownerId] });
     queryClient.invalidateQueries({ queryKey: ['monitor', ownerId] });
     queryClient.invalidateQueries({ queryKey: ['monitorStats', ownerId] });
@@ -112,6 +113,7 @@ export function RealtimeProvider({
           summaryTimerRef.current = null;
           queryClient.invalidateQueries({ queryKey: ['summary', ownerId] });
           queryClient.invalidateQueries({ queryKey: ['activity', ownerId] });
+          queryClient.invalidateQueries({ queryKey: ['history', ownerId] });
         }, summaryCoalesceMs);
       }
       if (!fleetTimerRef.current) {

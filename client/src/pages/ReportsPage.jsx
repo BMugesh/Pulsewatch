@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { EmptyState } from '../components/feedback/EmptyState.jsx';
 import { ErrorState } from '../components/feedback/ErrorState.jsx';
 import { LoadingState } from '../components/feedback/LoadingState.jsx';
 import { PageHeader } from '../components/layout/PageHeader.jsx';
@@ -110,9 +111,10 @@ export function ReportsPage() {
         ) : monitorsQuery.isLoading ? (
           <LoadingState label="Loading endpoint inventory" rows={4} />
         ) : monitors.length === 0 ? (
-          <p className="pw-help" style={{ margin: 0 }}>
-            No endpoints registered yet.
-          </p>
+          <EmptyState
+            title="No endpoints registered yet"
+            description="Add an API endpoint to include it in exported uptime and inventory reports."
+          />
         ) : (
           <div className="pw-table-wrap">
             <table className="pw-table">

@@ -53,7 +53,6 @@ export function createBoundedExecutor({
     if (runningByMonitor.has(monitorId) || queuedByMonitor.has(monitorId)) {
       metrics.coalescedCount += 1;
       recordMonitorDrop(monitorId, nowFn());
-      job.onSettled?.();
       return { accepted: false, reason: 'coalesced' };
     }
 
@@ -65,7 +64,6 @@ export function createBoundedExecutor({
         queueLength: queue.length,
         queueMax,
       });
-      job.onSettled?.();
       return { accepted: false, reason: 'queue_full' };
     }
 
@@ -96,7 +94,6 @@ export function createBoundedExecutor({
           ageMs: now - job.enqueuedAtMs,
           staleThresholdMs,
         });
-        job.onSettled?.();
         continue;
       }
 
@@ -115,7 +112,6 @@ export function createBoundedExecutor({
         logger.error('executor.job_error', { monitorId, error: err });
       } finally {
         runningByMonitor.delete(monitorId);
-        job.onSettled?.();
         if (!shuttingDown) {
           pump();
         }
@@ -130,8 +126,11 @@ export function createBoundedExecutor({
     const queued = queuedByMonitor.get(key);
     if (queued) {
       queuedByMonitor.delete(key);
+      const idx = queue.indexOf(queued);
+      if (idx !== -1) {
+        queue.splice(idx, 1);
+      }
       metrics.abortedCount += 1;
-      queued.onSettled?.();
     }
     const running = runningByMonitor.get(key);
     if (running) {
@@ -148,7 +147,6 @@ export function createBoundedExecutor({
       const queued = queue.shift();
       const key = String(queued.monitorSnapshot._id);
       queuedByMonitor.delete(key);
-      queued.onSettled?.();
     }
 
     if (runningByMonitor.size === 0) {

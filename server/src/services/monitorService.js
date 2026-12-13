@@ -207,6 +207,18 @@ export function createMonitorService({ scheduler = null, broadcaster = null, loo
 
     const changeKind = classifyConfigChange(existing, validated);
     const now = new Date();
+    const setFields = {
+      ...validated,
+      updatedAt: now,
+    };
+    const targetChanged =
+      existing.url !== validated.url ||
+      existing.method !== validated.method ||
+      existing.expectedStatus !== validated.expectedStatus;
+    if (targetChanged) {
+      setFields.consecutiveFailures = 0;
+      setFields.currentStatus = 'unknown';
+    }
 
     let updated;
     try {
@@ -218,10 +230,7 @@ export function createMonitorService({ scheduler = null, broadcaster = null, loo
           configVersion: expectedVersion,
         },
         {
-          $set: {
-            ...validated,
-            updatedAt: now,
-          },
+          $set: setFields,
           $inc: { configVersion: 1 },
         },
         { returnDocument: 'after', lean: true }
@@ -291,6 +300,7 @@ export function createMonitorService({ scheduler = null, broadcaster = null, loo
         _id: monitorObjectId,
         ownerId,
         deletedAt: null,
+        isActive: !isActive,
       },
       {
         $set: {
@@ -303,7 +313,23 @@ export function createMonitorService({ scheduler = null, broadcaster = null, loo
     );
 
     if (!updated) {
-      throw notFoundError('Monitor not found');
+      const latest = await Monitor.findOne({
+        _id: monitorObjectId,
+        ownerId,
+        deletedAt: null,
+      }).lean();
+      if (!latest) {
+        throw notFoundError('Monitor not found');
+      }
+      if (scheduler) {
+        try {
+          if (latest.isActive) scheduler.ensureMonitorScheduled(latest);
+          else scheduler.removeMonitor(latest._id.toString(), { abortInFlight: true });
+        } catch (err) {
+          logger.error('scheduler.sync_failed', { monitorId: id, error: err });
+        }
+      }
+      return formatMonitor(latest);
     }
 
     const formatted = formatMonitor(updated);

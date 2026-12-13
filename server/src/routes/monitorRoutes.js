@@ -9,6 +9,7 @@ export function createMonitorRouter({ monitorService, analyticsService, writeLim
   router.post('/', writeLimiter, async (req, res, next) => {
     try {
       const created = await monitorService.createMonitor(req.principal.ownerId, req.body);
+      res.setHeader('ETag', String(created.configVersion));
       res.status(201).location(`/api/monitors/${created.id}`).json(created);
     } catch (err) {
       next(err);
@@ -57,6 +58,7 @@ export function createMonitorRouter({ monitorService, analyticsService, writeLim
         req.params.id,
         req.body
       );
+      res.setHeader('ETag', String(updated.configVersion));
       res.status(200).json(updated);
     } catch (err) {
       next(err);

@@ -13,7 +13,10 @@ export function useMonitorLogs(monitorId, { status = '', limit = 50 } = {}) {
 
   const loadFirstPage = useCallback(
     async (signal) => {
-      if (!isAuthenticated || !monitorId) return;
+      if (!isAuthenticated || !monitorId) {
+        setIsLoading(false);
+        return;
+      }
       setIsLoading(true);
       setError(null);
       try {
@@ -26,7 +29,7 @@ export function useMonitorLogs(monitorId, { status = '', limit = 50 } = {}) {
         setNextCursor(res.nextCursor || null);
         setHasNextPage(Boolean(res.hasNextPage));
       } catch (err) {
-        if (err?.status !== 0 || err?.message !== 'Request aborted') {
+        if (!err?.isAborted && (err?.status !== 0 || err?.message !== 'Request aborted')) {
           setError(err);
         }
       } finally {

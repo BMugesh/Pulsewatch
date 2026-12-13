@@ -146,6 +146,7 @@ export function useDeleteMonitor() {
       queryClient.invalidateQueries({ queryKey: ['summary', ownerId] });
       queryClient.invalidateQueries({ queryKey: ['fleetUptime', ownerId] });
       queryClient.invalidateQueries({ queryKey: ['activity', ownerId] });
+      queryClient.invalidateQueries({ queryKey: ['history', ownerId] });
     },
   });
 }

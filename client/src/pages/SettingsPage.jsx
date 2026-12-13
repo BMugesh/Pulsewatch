@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { InlineAlert } from '../components/feedback/InlineAlert.jsx';
+import { LoadingState } from '../components/feedback/LoadingState.jsx';
 import { PageHeader } from '../components/layout/PageHeader.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
 import { useAuth } from '../hooks/useAuth.js';
@@ -12,6 +13,7 @@ export function SettingsPage() {
   const { connectionState, liveEnabled, toggleLiveEnabled } = useRealtimeStatus();
 
   const [healthStatus, setHealthStatus] = useState(null);
+  const [healthLoading, setHealthLoading] = useState(true);
   const [healthError, setHealthError] = useState(null);
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -22,12 +24,21 @@ export function SettingsPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setHealthLoading(true);
     dashboardApi
       .getHealth({ signal: controller.signal })
-      .then((res) => setHealthStatus(res))
+      .then((res) => {
+        setHealthStatus(res);
+        setHealthError(null);
+      })
       .catch((err) => {
-        if (err?.message !== 'Request aborted') {
+        if (!err?.isAborted && err?.message !== 'Request aborted') {
           setHealthError(err?.message || 'Unable to reach /health');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setHealthLoading(false);
         }
       });
     return () => controller.abort();
@@ -83,6 +94,8 @@ export function SettingsPage() {
       <GlassCard title="Service Diagnostics">
         {healthError ? (
           <InlineAlert variant="error">{healthError}</InlineAlert>
+        ) : healthLoading ? (
+          <LoadingState label="Checking API health" rows={2} />
         ) : healthStatus ? (
           <div style={{ display: 'grid', gap: 8 }}>
             <div>

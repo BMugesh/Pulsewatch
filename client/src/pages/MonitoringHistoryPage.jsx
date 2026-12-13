@@ -3,6 +3,7 @@ import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { EmptyState } from '../components/feedback/EmptyState.jsx';
 import { ErrorState } from '../components/feedback/ErrorState.jsx';
+import { InlineAlert } from '../components/feedback/InlineAlert.jsx';
 import { LoadingState } from '../components/feedback/LoadingState.jsx';
 import { PageHeader } from '../components/layout/PageHeader.jsx';
 import { GlassCard } from '../components/ui/GlassCard.jsx';
@@ -122,6 +123,14 @@ export function MonitoringHistoryPage({
                 </tbody>
               </table>
             </div>
+
+            {historyQuery.error && rows.length > 0 ? (
+              <div style={{ marginTop: 14 }}>
+                <InlineAlert variant="error">
+                  {historyQuery.error.message || 'Unable to load older checks.'}
+                </InlineAlert>
+              </div>
+            ) : null}
 
             {historyQuery.hasNextPage ? (
               <div style={{ marginTop: 14 }}>

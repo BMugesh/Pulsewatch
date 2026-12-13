@@ -31,7 +31,7 @@ async function startDemoServer() {
   await connectDatabase();
   await bootstrapDatabase();
   const { admin, monitors } = await seedDemoData({
-    email: config.ADMIN_EMAIL || process.env.ADMIN_EMAIL,
+    email: process.env.ADMIN_EMAIL,
     password: process.env.ADMIN_PASSWORD,
   });
 
@@ -76,9 +76,12 @@ async function startDemoServer() {
     shuttingDown = true;
     logger.info('demo.shutdown_started', { signal });
     try {
-      await new Promise((resolve) => httpServer.close(resolve));
       await scheduler.stop(config.SHUTDOWN_GRACE_MS);
       await realtime.close();
+      if (httpServer.listening) {
+        httpServer.closeAllConnections?.();
+        await new Promise((resolve) => httpServer.close(resolve));
+      }
       await disconnectDatabase();
       if (mongod) await mongod.stop();
       process.exit(0);

@@ -1,12 +1,13 @@
 import { env } from '../config/env.js';
 
 export class ApiError extends Error {
-  constructor({ status, message, details = [], retryAfter = null }) {
+  constructor({ status, message, details = [], retryAfter = null, isAborted = false }) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
     this.retryAfter = retryAfter;
+    this.isAborted = isAborted;
   }
 }
 
@@ -24,7 +25,7 @@ export async function apiRequest(
   if (signal) {
     if (signal.aborted) {
       clearTimeout(timeoutId);
-      throw new ApiError({ status: 0, message: 'Request aborted' });
+      throw new ApiError({ status: 0, message: 'Request aborted', isAborted: true });
     }
     signal.addEventListener('abort', onExternalAbort, { once: true });
   }
@@ -77,7 +78,10 @@ export async function apiRequest(
       throw err;
     }
     if (err?.name === 'AbortError') {
-      throw new ApiError({ status: 0, message: 'Request timed out or was cancelled' });
+      if (signal?.aborted) {
+        throw new ApiError({ status: 0, message: 'Request aborted', isAborted: true });
+      }
+      throw new ApiError({ status: 0, message: 'Request timed out' });
     }
     throw new ApiError({
       status: 0,

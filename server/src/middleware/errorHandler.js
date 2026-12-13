@@ -17,7 +17,7 @@ export function errorHandler(err, req, res, _next) {
 
   // Handle payload too large
   if (err.type === 'entity.too.large') {
-    res.status(400).json({
+    res.status(413).json({
       error: 'Request payload too large',
       details: [{ field: 'body', message: 'Payload size exceeds limit' }],
     });

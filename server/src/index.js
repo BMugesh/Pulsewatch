@@ -112,15 +112,16 @@ export async function startServer({
 
     try {
       stopTelemetry?.();
-      if (httpServer.listening) {
-        await new Promise((resolve) => {
-          httpServer.close(() => resolve());
-        });
-      }
       if (config.SCHEDULER_ENABLED) {
         await scheduler.stop(config.SHUTDOWN_GRACE_MS);
       }
       await realtime.close();
+      if (httpServer.listening) {
+        httpServer.closeAllConnections?.();
+        await new Promise((resolve) => {
+          httpServer.close(() => resolve());
+        });
+      }
       await disconnectDbFn();
       clearTimeout(forceExitTimer);
       logger.info('server.shutdown_complete', { exitCode });

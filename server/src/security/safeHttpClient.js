@@ -499,10 +499,6 @@ export async function executeSafeHealthCheck(
         },
       };
     }
-
-    const loopErr = new Error('Redirect loop detected');
-    loopErr.code = 'REDIRECT_LIMIT';
-    throw loopErr;
   } catch (err) {
     if (abortedForAdmin || adminAbortSignal?.aborted) {
       return { aborted: true };

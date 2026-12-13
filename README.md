@@ -15,12 +15,13 @@ PulseWatch is a full-stack API endpoint monitoring platform that helps developer
 7. [Security and Reliability](#7-security-and-reliability)
 8. [Installation and Setup](#8-installation-and-setup)
 9. [Running the Application](#9-running-the-application)
-10. [Testing and Quality Assurance](#10-testing-and-quality-assurance)
-11. [AI-Assisted Development Experience — Code0](#11-ai-assisted-development-experience--code0)
-12. [Known Limitations](#12-known-limitations)
-13. [Future Improvements](#13-future-improvements)
-14. [Project Structure](#14-project-structure)
-15. [License](#15-license)
+10. [API Endpoint Summary](#10-api-endpoint-summary)
+11. [Testing and Quality Assurance](#11-testing-and-quality-assurance)
+12. [AI-Assisted Development Experience — Code0](#12-ai-assisted-development-experience--code0)
+13. [Known Limitations](#13-known-limitations)
+14. [Future Improvements](#14-future-improvements)
+15. [Project Structure](#15-project-structure)
+16. [License](#16-license)
 
 ---
 
@@ -93,7 +94,7 @@ Captured from the running PulseWatch application (`npm run demo`):
 
 ### Live Staging Reference
 - **Staging URL (from [`docs/STAGING_DEPLOYMENT_VERIFICATION.md`](docs/STAGING_DEPLOYMENT_VERIFICATION.md)):** `https://pulsewatch-staging.onrender.com/`
-- **Important Note:** The staging deployment configuration targets Render's `free` plan (`render.yaml`), which may spin down during inactivity, and public checks in [`docs/STAGING_DEPLOYMENT_VERIFICATION.md`](docs/STAGING_DEPLOYMENT_VERIFICATION.md) recorded `DEPLOYED_COMMIT_UNVERIFIED` because no build commit SHA endpoint is exposed. Treat local execution (`npm run demo` or `npm run dev`) as the authoritative reference unless you have verified the active staging deployment.
+- **Important Note:** The staging deployment targets Render's `free` plan (`render.yaml`), which spins down during inactivity. Public unauthenticated checks on `2026-12-13` confirmed `/`, `/health` (`{"status":"ready","db":"up","scheduler":"ready"}`), `/health/live` (`{"status":"alive"}`), and `/api/auth/me` (`401 Unauthorized`) respond after cold start, but the active deployed commit SHA (`DEPLOYED_COMMIT_UNVERIFIED`) and authenticated end-to-end flows remain unverified. Treat local execution (`npm run demo` or `npm run dev`) as the verified demonstration method.
 
 ---
 
@@ -121,14 +122,15 @@ PulseWatch runs as a single Node.js backend process (`server/src/index.js`) host
 ```mermaid
 flowchart LR
     UI["Browser / React SPA"] -->|"HTTPS REST + Cookie + X-Requested-With"| API["Express API"]
-    UI <-->|"WSS / Socket.IO (owner room)"| WS["Socket.IO Server"]
+    UI -->|"WSS / Socket.IO (owner room)"| WS["Socket.IO Server"]
+    WS -->|"Real-time monitor events"| UI
 
     API --> SEC["Helmet / CORS / Rate Limit / CSRF"]
     SEC --> AUTH["Session Auth Middleware"]
     AUTH --> VAL["Zod & Operator-Key Validation"]
     VAL --> SVC["Auth, Monitor & Analytics Services"]
 
-    SVC <-->|"Mongoose + $jsonSchema"| DB[("MongoDB")]
+    SVC -->|"Mongoose + $jsonSchema"| DB[("MongoDB")]
     SVC -->|"register / update / remove"| SCH["Fixed-Slot Scheduler (Single Instance)"]
 
     SCH -->|"enqueue slot job"| EXEC["Bounded Executor (Concurrency + Queue)"]
@@ -333,7 +335,36 @@ npm run demo
 
 ---
 
-## 10. Testing and Quality Assurance
+## 10. API Endpoint Summary
+
+All `/api/*` endpoints (except `POST /api/auth/login`) require an authenticated `HttpOnly` session cookie. Mutating requests (`POST`, `PUT`, `PATCH`, `DELETE`) require `X-Requested-With: PulseWatch` and same-origin headers.
+
+| Method & Path | Auth | Purpose |
+|---|---|---|
+| `GET /health` | Public | Readiness check (verifies MongoDB connectivity; returns `200` or `503`) |
+| `GET /health/live` | Public | Liveness probe (`200` when process is up) |
+| `POST /api/auth/login` | Public | Authenticates admin credentials, sets `pw_session` cookie, enforces 5-attempt lockout (`423`) |
+| `POST /api/auth/logout` | Required | Destroys current session, disconnects Socket.IO clients, clears cookie (`204`) |
+| `GET /api/auth/me` | Required | Returns authenticated user profile (`200`) |
+| `POST /api/auth/change-password` | Required | Updates password, revokes other active sessions (`204`) |
+| `GET /api/monitors` | Required | Lists owned live monitors with `isActive`, `currentStatus`, `limit`, and `cursor` pagination |
+| `POST /api/monitors` | Required | Creates a monitor with Zod + SSRF prevalidation; returns `201` + `ETag` |
+| `GET /api/monitors/:id` | Required | Fetches monitor detail (`200` + `ETag`; uniform `404` on missing/cross-owner/malformed ID) |
+| `PUT /api/monitors/:id` | Required | Updates monitor with `If-Match` optimistic concurrency (`412` on conflict) |
+| `PATCH /api/monitors/:id/active` | Required | Idempotently pauses or resumes a monitor (`200` + `ETag`) |
+| `DELETE /api/monitors/:id` | Required | Soft-deletes monitor (`deletedAt`), stops scheduling, preserves 35-day `PingLog` history |
+| `GET /api/monitors/:id/logs` | Required | Keyset-paginated `PingLog` history (`status`, `from`, `to`, `limit`, `cursor`) |
+| `GET /api/monitors/:id/stats` | Required | Windowed uptime, latency (`avg`, success-only `avg`, `max`), and check counts (`24h`/`7d`/`30d` or `from`/`to`) |
+| `GET /api/monitors/:id/incidents` | Required | Derives maximal consecutive-failure incidents from `PingLog` history |
+| `GET /api/dashboard/summary` | Required | Total/active/paused counts, status breakdown, avg latency, and 1-hour failure count |
+| `GET /api/dashboard/fleet-uptime` | Required | Check-weighted uptime percentage across active monitors |
+| `GET /api/dashboard/diagnostics` | Required | Operational scheduler/executor metrics |
+| `GET /api/activity` | Required | Global cursor-paginated `PingLog` feed across live monitors |
+| `WS /socket.io/` | Cookie | Emits `monitor:status`, `monitor:created`, `monitor:updated`, `monitor:deleted` to `owner:<ownerId>` |
+
+---
+
+## 11. Testing and Quality Assurance
 
 ### Available Verification Commands
 ```bash
@@ -363,9 +394,9 @@ All four primary checks were re-executed locally against the current repository 
 |---|---|---|---|
 | **Linter** | `npm run lint` | Passed (0 errors, 0 warnings) | ESLint across `server/src`, `server/tests`, and `client/src` |
 | **Production Build** | `npm run build` | Passed (`611` modules transformed) | Vite `6.4.6` production bundle in `client/dist` |
-| **Server Tests** | `npm run test:server` | **42 tests passed** across 6 test files | Vitest + Supertest + `mongodb-memory-server` (in-process MongoDB) |
-| **Client Tests** | `npm run test:client` | **17 tests passed** across 2 test files | Vitest + Testing Library + `jsdom` (mocked APIs, Socket.IO, and Three.js) |
-| **Combined Suite** | `test:server` + `test:client` | **59 total tests passed** | Local automated verification |
+| **Server Tests** | `npm run test:server` | **47 tests passed** across 7 test files | Vitest + Supertest + `mongodb-memory-server` (in-process MongoDB) |
+| **Client Tests** | `npm run test:client` | **21 tests passed** across 3 test files | Vitest + Testing Library + `jsdom` (mocked APIs, Socket.IO, and Three.js) |
+| **Combined Suite** | `test:server` + `test:client` | **68 total tests passed** | Local automated verification (see [`TESTING_REPORT.md`](TESTING_REPORT.md)) |
 
 ### What the Test Suites Cover
 - **Authentication & Lockout (`server/tests/authAndMonitors.test.js`, `server/tests/regressions.test.js`):** Unauthenticated route protection, CSRF header/origin enforcement, login/logout/`/me`, atomic `5`-attempt lockout under concurrent invalid logins, password change session revocation, sliding session cookie renewal, rate limiting with `TRUST_PROXY`, and Helmet CSP headers.
@@ -379,9 +410,9 @@ All four primary checks were re-executed locally against the current repository 
 
 ---
 
-## 11. AI-Assisted Development Experience — Code0
+## 12. AI-Assisted Development Experience — Code0
 
-Code0 was used as a development assistant during the completion of PulseWatch's pre-implementation engineering assessments and consolidation into an implementation blueprint. Implementation decisions, code review, testing, and final verification remained my responsibility throughout.
+Code0 usage during PulseWatch was constrained by its paid code-generation feature limits, so it was used strictly for **engineering assessment planning, integration architecture analysis, database/backend design reviews, API contract gap identification, security/quality audits, and implementation blueprint preparation**—not for generating application source code. All source-code implementation, bug fixes, testing, and final verification remained my responsibility. Full details are documented in [`CODE0_USAGE.md`](CODE0_USAGE.md) (alongside [`PROJECT_AUDIT.md`](PROJECT_AUDIT.md), [`TESTING_REPORT.md`](TESTING_REPORT.md), and [`ASSESSMENT_READINESS_REPORT.md`](ASSESSMENT_READINESS_REPORT.md)).
 
 **Development activities**
 
@@ -393,7 +424,7 @@ Code0 was used as a development assistant during the completion of PulseWatch's 
 
 ---
 
-## 12. Known Limitations
+## 13. Known Limitations
 
 - **Single-Instance Scheduler Only:** Only one backend process can run with `SCHEDULER_ENABLED=true`. There is no distributed leader election, shard partitioning, or multi-instance scheduler coordination; deployments must perform single-instance cutovers to avoid duplicate check scheduling.
 - **`GET` and `HEAD` Probes Only:** Mutating HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`) are blocked behind `ENABLED_EXECUTION_METHODS` in MVP to prevent unintended side effects on third-party APIs.
@@ -406,7 +437,7 @@ Code0 was used as a development assistant during the completion of PulseWatch's 
 
 ---
 
-## 13. Future Improvements
+## 14. Future Improvements
 
 The following items are **not** implemented in the current codebase and represent potential future enhancements:
 
@@ -419,7 +450,7 @@ The following items are **not** implemented in the current codebase and represen
 
 ---
 
-## 14. Project Structure
+## 15. Project Structure
 
 ```text
 Pulsewatch/
@@ -466,6 +497,6 @@ Pulsewatch/
 
 ---
 
-## 15. License
+## 16. License
 
 No `LICENSE` file is currently present in this repository. License terms are unspecified until a license file is added by the repository owner.
