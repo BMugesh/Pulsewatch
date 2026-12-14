@@ -73,3 +73,15 @@ The following items cannot be verified from public HTTP/browser probing and rema
 4. Live Atlas database user privileges (confirming least-privilege `readWrite` vs `atlasAdmin`).
 5. Live Atlas tier (`M0` vs `M10+`), Cloud Backup / PITR configuration, and executed restore drill.
 6. Unattended 30-minute staging soak stability (`PW-P1-07`).
+
+---
+
+## 4. Authenticated Read-Only Verification Update (2026-12-14)
+
+**Verification Date:** 2026-12-14  
+**Scope:** Authenticated read-only browser verification against `https://pulsewatch-staging.onrender.com/` using the evaluator account (`admin@pluse.com` documented in [`README.md`](../README.md)). No monitors were created, modified, paused, or deleted.
+
+- **Cold Start & Login:** Initial `GET /` hit Render free-tier cold start (`HTTP 503` loading screen) and then booted cleanly. Unauthenticated `/` redirected to `/login` (`GET /api/auth/me` returned `401`). Signing in via `POST /api/auth/login` returned `200` and navigated to `/`.
+- **Dashboard & Real-Time Updates:** Dashboard rendered `5` total endpoints (`3` Up, `1` Down, `1` Unknown; `57.21%` 7d uptime), `Live` Socket.IO badge, Infrastructure Health Overview bar, API Response Time Analytics chart, and Endpoint Status Distribution chart with zero console errors.
+- **Monitors, Details, Analytics, Incidents & History:** `/monitors` listed all 5 monitors with live-updating timestamps and response times; `/monitors/new` form rendered cleanly (not submitted — staging monitor creation mutation remains **NOT VERIFIED**); `/monitors/:id`, `/analytics`, `/incidents`, and `/history` loaded cleanly.
+- **Browser Reload Persistence:** Reloading `/analytics` returned `HTTP 200`, preserved the authenticated session, and re-established the `Live` Socket.IO badge.

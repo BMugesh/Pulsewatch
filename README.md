@@ -1,23 +1,46 @@
 # PulseWatch
 
-PulseWatch is a full-stack API endpoint monitoring platform that helps developers and operators monitor HTTP/HTTPS endpoint availability, track uptime and latency, detect outages through consecutive-failure rules, and inspect historical monitoring activity through a centralized real-time dashboard.
+PulseWatch is a full-stack MERN (`MongoDB`, `Express`, `React`, `Node.js`) API endpoint monitoring platform that helps developers and operators monitor HTTP/HTTPS endpoint availability, track uptime and latency, detect outages through consecutive-failure rules, and inspect historical monitoring activity through a centralized real-time dashboard.
+
+---
+
+## Quick Start
+
+### Option A: Evaluate the Live Staging Deployment
+- **URL:** [https://pulsewatch-staging.onrender.com/](https://pulsewatch-staging.onrender.com/) *(Render free-tier instance; allow 30–60 seconds on initial load if waking from inactivity)*
+- **Evaluator Login Email:** `admin@pluse.com`
+- **Evaluator Password:** `Pass@1377!`
+
+### Option B: Run Locally with Zero Configuration (Demo Mode)
+Requires **Node.js `>=22.0.0`** (no external MongoDB installation needed — uses `mongodb-memory-server`):
+
+```bash
+git clone https://github.com/BMugesh/Pulsewatch.git
+cd Pulsewatch
+npm install
+npm run demo
+```
+
+- **Frontend UI:** `http://localhost:5173`
+- **Backend API & Socket.IO:** `http://localhost:5000`
+- **Local Demo Login:** `admin@pulsewatch.local` / `PulseWatchDemo!123` *(seeded automatically with 3 sample monitors)*
 
 ---
 
 ## Table of Contents
 
-1. [Project Introduction](#1-pulsewatch--project-introduction)
+1. [Project Introduction & Problem Statement](#1-pulsewatch--project-introduction)
 2. [Key Features](#2-key-features)
-3. [Screenshots and Live Demo](#3-screenshots-and-live-demo)
+3. [Screenshots and Deployment Links](#3-screenshots-and-deployment-links)
 4. [Technology Stack](#4-technology-stack)
 5. [System Architecture](#5-system-architecture)
 6. [Monitoring Lifecycle and Status Logic](#6-monitoring-lifecycle-and-status-logic)
 7. [Security and Reliability](#7-security-and-reliability)
-8. [Installation and Setup](#8-installation-and-setup)
+8. [Installation and Environment Configuration](#8-installation-and-setup)
 9. [Running the Application](#9-running-the-application)
 10. [API Endpoint Summary](#10-api-endpoint-summary)
 11. [Testing and Quality Assurance](#11-testing-and-quality-assurance)
-12. [AI-Assisted Development Experience — Code0](#12-ai-assisted-development-experience--code0)
+12. [AI Development Experience – Code0 VS Code Extension](#12-ai-assisted-development-experience--code0)
 13. [Known Limitations](#13-known-limitations)
 14. [Future Improvements](#14-future-improvements)
 15. [Project Structure](#15-project-structure)
@@ -63,10 +86,10 @@ Only implemented features verified in the codebase are listed below:
 
 ---
 
-## 3. Screenshots and Live Demo
+## 3. Screenshots and Deployment Links
 
 ### Screenshots
-Captured from the running PulseWatch application (`npm run demo`):
+Captured from the running PulseWatch application (`npm run demo`) and stored in [`docs/screenshots/`](docs/screenshots):
 
 #### Login (`/login`)
 ![PulseWatch Login](docs/screenshots/login.png)
@@ -92,9 +115,26 @@ Captured from the running PulseWatch application (`npm run demo`):
 #### Mobile Layout (`375px` viewport)
 ![PulseWatch Mobile Dashboard](docs/screenshots/mobile.png)
 
-### Live Staging Reference
-- **Staging URL (from [`docs/STAGING_DEPLOYMENT_VERIFICATION.md`](docs/STAGING_DEPLOYMENT_VERIFICATION.md)):** `https://pulsewatch-staging.onrender.com/`
-- **Important Note:** The staging deployment targets Render's `free` plan (`render.yaml`), which spins down during inactivity. Public unauthenticated checks on `2026-12-13` confirmed `/`, `/health` (`{"status":"ready","db":"up","scheduler":"ready"}`), `/health/live` (`{"status":"alive"}`), and `/api/auth/me` (`401 Unauthorized`) respond after cold start, but the active deployed commit SHA (`DEPLOYED_COMMIT_UNVERIFIED`) and authenticated end-to-end flows remain unverified. Treat local execution (`npm run demo` or `npm run dev`) as the verified demonstration method.
+### Live Staging Deployment & Evaluator Access
+- **Staging URL:** [https://pulsewatch-staging.onrender.com/](https://pulsewatch-staging.onrender.com/)
+- **Evaluator / Tester Login Credentials:**
+  - **Email:** `admin@pluse.com`
+  - **Password:** `Pass@1377!`
+- **Verification Status (Verified `2026-12-14` via read-only browser session):**
+
+| Check | Status | Observed Result |
+|---|---|---|
+| **Application Load & Cold Start** | **VERIFIED** | Initial request hit Render free-tier cold start (`HTTP 503` loading screen), then booted cleanly to the SPA. |
+| **Login Page (`/login`)** | **VERIFIED** | Unauthenticated `GET /` returned `401` from `/api/auth/me` and redirected to `/login` with zero console errors. |
+| **Authentication (`admin@pluse.com`)** | **VERIFIED** | `POST /api/auth/login` returned `HTTP 200` and navigated to `/`. |
+| **Dashboard (`/`)** | **VERIFIED** | Loaded summary cards (`5` total endpoints: `3` Up, `1` Down, `1` Unknown; `57.21%` 7d fleet uptime), `Live` Socket.IO badge, and SVG charts. |
+| **Monitor Listing & Form UI (`/monitors`, `/monitors/new`)** | **VERIFIED (Read-Only)** | Listed all `5` monitors with live-updating timestamps/latencies; `/monitors/new` form rendered all 7 fields cleanly. |
+| **Monitor Creation / Mutation on Staging** | **NOT VERIFIED** | Not submitted on live staging to avoid modifying staging data; `POST /api/monitors` and form submission are verified locally via automated tests. |
+| **Monitoring Status Updates** | **VERIFIED** | Live checks updated `lastCheckedAt` and `lastResponseTime` in place (e.g., `JSONPlaceholder Posts API`, `GitHub Zen API`, `Cloudflare Edge Trace`). |
+| **Monitor Details, Analytics & Incidents (`/monitors/:id`, `/analytics`, `/incidents`, `/history`)** | **VERIFIED** | Per-monitor stats, 7d analytics charts, active outage (`Payment Gateway Health (503 Demo)`), and 50-row check history loaded cleanly. |
+| **Browser Reload Persistence (`/analytics`)** | **VERIFIED** | Hard reload returned `HTTP 200` (no SPA 404), retained the authenticated session, and re-established the `Live` WebSocket badge. |
+
+> **Note:** See [`docs/STAGING_DEPLOYMENT_VERIFICATION.md`](docs/STAGING_DEPLOYMENT_VERIFICATION.md) for lower-level HTTP/CSP header probes. Because Render's `free` plan sleeps after inactivity, `npm run demo` or `npm run dev` remains the fastest zero-cold-start option for local evaluation.
 
 ---
 
@@ -388,15 +428,16 @@ npm --workspace=server run reliability:soak
 ```
 
 ### Latest Verified Execution Results
-All four primary checks were re-executed locally against the current repository state:
+All primary project verification commands were re-executed locally on `2026-12-14` (Node.js `v24.12.0`, npm `11.6.2`):
 
 | Check | Command | Observed Result | Test Environment / Scope |
 |---|---|---|---|
 | **Linter** | `npm run lint` | Passed (0 errors, 0 warnings) | ESLint across `server/src`, `server/tests`, and `client/src` |
-| **Production Build** | `npm run build` | Passed (`611` modules transformed) | Vite `6.4.6` production bundle in `client/dist` |
-| **Server Tests** | `npm run test:server` | **47 tests passed** across 7 test files | Vitest + Supertest + `mongodb-memory-server` (in-process MongoDB) |
-| **Client Tests** | `npm run test:client` | **21 tests passed** across 3 test files | Vitest + Testing Library + `jsdom` (mocked APIs, Socket.IO, and Three.js) |
-| **Combined Suite** | `test:server` + `test:client` | **68 total tests passed** | Local automated verification (see [`TESTING_REPORT.md`](TESTING_REPORT.md)) |
+| **Production Build** | `npm run build` | Passed (`611` modules transformed in `5.17s`) | Vite `6.4.6` production bundle in `client/dist` |
+| **Server Tests** | `npm run test:server` | **47 tests passed** across 7 test files (`79.08s`) | Vitest + Supertest + `mongodb-memory-server` (in-process MongoDB) |
+| **Client Tests** | `npm run test:client` | **21 tests passed** across 3 test files (`12.41s`) | Vitest + Testing Library + `jsdom` (mocked APIs, Socket.IO, and Three.js) |
+| **Combined Suite** | `npm test` | **68 total tests passed** (`0` failed) | Sequential `test:server` + `test:client` execution |
+| **Demo Mode** | `npm run demo` | Started cleanly & executed live HTTP probes | In-memory `MongoMemoryServer`, seeded admin + 3 monitors, Express + Vite dev server |
 
 ### What the Test Suites Cover
 - **Authentication & Lockout (`server/tests/authAndMonitors.test.js`, `server/tests/regressions.test.js`):** Unauthenticated route protection, CSRF header/origin enforcement, login/logout/`/me`, atomic `5`-attempt lockout under concurrent invalid logins, password change session revocation, sliding session cookie renewal, rate limiting with `TRUST_PROXY`, and Helmet CSP headers.
@@ -412,28 +453,58 @@ All four primary checks were re-executed locally against the current repository 
 
 ## 12. AI-Assisted Development Experience — Code0
 
-Code0 usage during PulseWatch was constrained by its paid code-generation feature limits, so it was used strictly for **engineering assessment planning, integration architecture analysis, database/backend design reviews, API contract gap identification, security/quality audits, and implementation blueprint preparation**—not for generating application source code. All source-code implementation, bug fixes, testing, and final verification remained my responsibility. Full details are documented in [`CODE0_USAGE.md`](CODE0_USAGE.md) (alongside [`PROJECT_AUDIT.md`](PROJECT_AUDIT.md), [`TESTING_REPORT.md`](TESTING_REPORT.md), and [`ASSESSMENT_READINESS_REPORT.md`](ASSESSMENT_READINESS_REPORT.md)).
+### AI Development Experience – Code0 VS Code Extension
 
-**Development activities**
+Code0 usage during PulseWatch was constrained by its paid code-generation feature limits, so it was used strictly for **engineering assessment planning, architecture analysis, database/backend design reviews, API contract gap identification, security/quality audits, and implementation blueprint consolidation**—not for generating application source code. All `server/` and `client/` source-code implementation, bug fixes, automated testing, and verification remained my responsibility. Full artifact references are recorded in [`CODE0_USAGE.md`](CODE0_USAGE.md) and [`.code0/tasks/6b1c1e87cefa7ecc436671f2.md`](.code0/tasks/6b1c1e87cefa7ecc436671f2.md).
 
-| Activity | How Code0 helped | My independent verification | Outcome |
-|---|---|---|---|
-| **Engineering assessment plan (Activity 1–4)** | Read `ENGINEERING_ASSESSMENT.md`, `DATABASE_DESIGN.md`, and `BACKEND_MONITORING_ASSESSMENT.md`; authored `INTEGRATION_ASSESSMENT.md` covering React folder structure, routing, layout, state management, API service layer, and error boundaries; mapped dashboard data flow with backend/frontend calculation ownership; verified REST API integration against Activity 3 contract; resolved three API contract gaps (fleet uptime, recent activity, incident derivation); defined decision register (`D1`–`D9`, `R1`–`R2`, `G-1`..`G-6`) and `P0`/`P1`/`P2` roadmap; verified all 14 sections present in `INTEGRATION_ASSESSMENT.md` and 447 lines of `QUALITY_AUDIT.md`. | Verified file existence (1,674 lines, 111,480 bytes); confirmed 14 required sections via `grep '^## '`; confirmed `QUALITY_AUDIT.md` (447 lines, 81,110 bytes); `git status` clean except for new file. Code0-spawned specialist reviews (`security-reviewer`, `test-writer`) returned their own reports corroborating findings; one (`test-writer`) could not access repo files in-session so its report (§7) was treated as a lead draft needing human re-review. | A 15-section integration assessment created: REST designated as source of truth, Socket.IO recommended for MVP live updates with REST polling fallback, `D1`/`D3`/`D5`/`D6` left unresolved rather than silently resolved. `QUALITY_AUDIT.md` written: critical cross-document consistency audit, database audit (schemas/indexes/TTL), backend audit (scheduler/SSRF/failure policy), security audit `S-01`..`S-12` severity ratings, frontend/API audit resolving three gaps, testing `T-01`..`T-15` catalogued, decision register consolidated, roadmap phased. Plan submitted to CodeZero (work item `6b1d5a8764032c3550531049`). |
-| **QUALITY_AUDIT.md (Activity 5)** | Ran `code0_start_work` → plan submission workflow for Activity 5; spawned Code0 agents (`security-reviewer`, `test-writer`) whose reports returned; searched/read files; performed consistency audits across documents. | Security reviewer could not access repository files in-session → findings are lead draft requiring human re-review (flagged in doc §12). Test-writer corroborated §7 gaps (unbounded tolerances, no soak/chaos evidence, slow-drip classification ambiguity A3 §4.5 vs §4.6, no slot-level idempotency test). `QUALITY_AUDIT.md` has 12 sections; 13.1 covers missing test executions explicitly. | Critical audit produced: `P0`–`P10` findings, `S-01`–`S-12` severity ratings, frontend/API gap resolution, testing `T-01`–`T-15` catalog, decision register, roadmap. Security design strong on paper but entirely unimplemented/untested → marked not ready until `D1` + controls exist. |
-| **IMPLEMENTATION_BLUEPRINT.md (Activity 10 / consolidation)** | Used `code0_start_work` to open consolidation work; followed planned-development workflow (understand → plan → get approved → build → verify); spawned agents (`test-writer`, `security-reviewer`, `bug-hunter`, etc.); executed phases via `code0_task_start` → `code0_task_complete`; generated final document. | File exists (674 lines, 68,775 bytes); read first 50 lines; `grep '^## '` finds 14 sections; `grep 'SUPERSEDED'` confirms random-UUID `checkId` marked withdrawn; `grep '35-day'` confirms 35d TTL default; `grep 'checkId.*sha256\|SHA-256'` confirms deterministic recipe; `git status` only untracked. Prior docs byte-unchanged (32,938 / 47,130 / 117,990 / 111,480 / 67,875 bytes). No application source modified, nothing committed. | Authoritative implementation blueprint: architecture decisions, DB freeze, monitoring engine, SSRF spec, REST API contracts resolving three gaps, frontend contract, decision register, `P0`/`P1`/`P2` roadmap, readiness. Distinguishes `APPROVED`/`D1`–`D9`/`R1`–`R2`/`G-1`..`G-6`. Resolves contradictions (A2 random-UUID `checkId`, A1 pause-as-delete, 30-day vs 35-day TTL examples, unspecified API field names, configuration-version underspecification, event dedupe identifiers). Closes 10 `P0` items; defines 10-phase roadmap with objectives/files/deps/acceptance/tests/evidence. |
+#### Activity 1: Project Architecture Review
+1. **Development task:** Establish the initial MERN architecture, React routing and component organization, and frontend–backend integration boundaries before writing application code.
+2. **Prompt or instructions provided to Code0:** Instructed Code0 under plan [`6b1c1e87cefa7ecc436671f2`](.code0/tasks/6b1c1e87cefa7ecc436671f2.md) to inspect the empty repository state and produce an engineering assessment and integration architecture covering frontend/backend layering, React routing/components, state ownership, and API integration structure without implementing source files.
+3. **How Code0 assisted:** Generated [`ENGINEERING_ASSESSMENT.md`](ENGINEERING_ASSESSMENT.md) (618 lines) outlining the 8-phase roadmap and repository baseline, and later authored [`INTEGRATION_ASSESSMENT.md`](INTEGRATION_ASSESSMENT.md) (1,674 lines) detailing the React folder layout, route map, React Query cache ownership, API client layer, error boundaries, and REST-as-source-of-truth + Socket.IO integration pattern.
+4. **What I independently verified:** Verified both files on disk (byte counts, section headings via `grep '^## '`), confirmed via `git status` that no application code was created prematurely, and reviewed the sub-agent outputs critically (flagging that a specialist `test-writer` sub-agent lacked in-session file access and treating its section as a draft needing manual review).
+5. **Final outcome:** Established the layered Express + React SPA architecture (`client/src/{app,components,hooks,pages,services}` and `server/src/{routes,services,engine,db,middleware}`) with REST polling fallback (`30s`) alongside Socket.IO live updates.
+
+#### Activity 2: MongoDB Database Design
+1. **Development task:** Design the MongoDB collections, Mongoose schemas, query-supporting indexes, and `PingLog` data retention strategy.
+2. **Prompt or instructions provided to Code0:** Directed Code0 (Activity 2 task in plan `6b1c1e87cefa7ecc436671f2`) to produce a database architecture and schema validation specification for `monitors` and `pinglogs` covering field types, relationships, indexes, and TTL retention.
+3. **How Code0 assisted:** Authored [`DATABASE_DESIGN.md`](DATABASE_DESIGN.md) (771 lines), proposing unidirectional `pinglogs.monitorId -> monitors._id` references (avoiding 16 MB unbounded array growth), denormalized latest-status cache fields on `Monitor`, `$jsonSchema` collection validators, compound/partial indexes, and a `35`-day TTL (`3024000`s) on `PingLog.checkedAt` so `30`-day analytics windows remain complete.
+4. **What I independently verified:** Audited the proposed schema against `QUALITY_AUDIT.md` findings—catching that Activity 2's random-UUID `checkId` conflicted with deterministic slot idempotency, confirming `_id` tie-breakers were needed on `P1`/`P4` sort indexes, and verifying `ownerId` + `deletedAt` fields were added before creating [`server/src/db/models/`](server/src/db/models) and [`server/src/db/jsonSchemas.js`](server/src/db/jsonSchemas.js).
+5. **Final outcome:** Finalized four Mongoose schemas (`User`, `Session`, `Monitor`, `PingLog`) with strict `$jsonSchema` validation, partial unique index `M4_owner_url_method_unique`, deterministic SHA-256 `P3_checkId_unique`, and the `35`-day `P2_checkedAt_ttl` index.
+
+#### Activity 3: Backend API Integration
+1. **Development task:** Specify the monitoring engine lifecycle, dashboard API contracts, monitor management endpoints, fleet uptime, global activity, and incident derivation APIs.
+2. **Prompt or instructions provided to Code0:** Scoped Activity 3 and Activity 4 planning tasks to define backend monitoring contracts (scheduler, bounded executor, safe HTTP probing, Express routes) and resolve missing API contracts needed by the React dashboard.
+3. **How Code0 assisted:** Produced [`BACKEND_MONITORING_ASSESSMENT.md`](BACKEND_MONITORING_ASSESSMENT.md) (1,641 lines) defining fixed-slot scheduling, `3`-failure `down` / `1`-success `up` transitions, and core monitor/stats/logs/summary endpoints; then in [`INTEGRATION_ASSESSMENT.md`](INTEGRATION_ASSESSMENT.md) identified and specified contracts for the three missing dashboard APIs (`GET /api/dashboard/fleet-uptime`, `GET /api/activity`, and `GET /api/monitors/:id/incidents`).
+4. **What I independently verified:** Verified endpoint contract consistency across Activity 3 and Activity 4, confirmed how `PUT` full-replacement vs `If-Match` `configVersion` concurrency and `DELETE` soft-delete (`200` with `deletedAt`) needed explicit resolution, and implemented/tested all endpoints in [`server/src/routes/`](server/src/routes) and [`server/src/services/`](server/src/services).
+5. **Final outcome:** Delivered frozen, REST-consistent API contracts across `/api/auth/*`, `/api/monitors/*`, `/api/dashboard/*`, `/api/activity`, and `/health`, verified by Supertest integration suites (`server/tests/`).
+
+#### Activity 4: Security and Code Quality
+1. **Development task:** Review authentication/authorization boundaries, SSRF protections, input validation, error envelopes, and cross-document engineering quality.
+2. **Prompt or instructions provided to Code0:** Initiated the Activity 5 critical audit workflow (`code0_start_work` -> plan submission) instructing Code0 to challenge all prior assessment documents for security flaws, validation gaps, and contradictions rather than assuming readiness.
+3. **How Code0 assisted:** Generated [`QUALITY_AUDIT.md`](QUALITY_AUDIT.md) (446 lines), cataloging contradictions (`C-01`–`C-21`), security findings (`S-01`–`S-12`, highlighting unresolved `D1` owner-scoping, CSRF/cookie posture, and SSRF execution-time DNS pinning), and `P0`–`P2` remediation gates.
+4. **What I independently verified:** Verified `QUALITY_AUDIT.md` §12 noting that Code0's spawned `security-reviewer` sub-agent could not access repository files in-session, so I treated §5 as a draft requiring independent human verification. During implementation, I independently verified and tested `bcryptjs` locking (`423`), `SameSite=Lax` + `Origin` + `X-Requested-With` CSRF checks, Helmet CSP, operator-key NoSQL sanitization, and `ipaddr.js` SSRF IP pinning.
+5. **Final outcome:** Prevented premature readiness claims and drove the security controls later verified in [`server/tests/securityAndSsrf.test.js`](server/tests/securityAndSsrf.test.js) and [`server/tests/authAndMonitors.test.js`](server/tests/authAndMonitors.test.js).
+
+#### Activity 5: Testing and Implementation Planning
+1. **Development task:** Consolidate test coverage requirements (`T-01`–`T-15`), resolve open design contradictions, sequence the phased implementation roadmap, and define build/lint/test acceptance gates.
+2. **Prompt or instructions provided to Code0:** Ran the Activity 10 consolidation workflow (`code0_start_work` -> `code0_task_start` -> `code0_task_complete`) to synthesize Activities 1–5 into a single authoritative blueprint with verifiable phase acceptance criteria and test plans.
+3. **How Code0 assisted:** Produced [`IMPLEMENTATION_BLUEPRINT.md`](IMPLEMENTATION_BLUEPRINT.md) (673 lines, 14 sections), closing `P0-01`–`P0-10` items (marking random-UUID `checkId` and pause-as-delete as `SUPERSEDED`, standardizing `35`-day TTL, defining `configVersion` + `pingLogId` dedupe) and laying out the 10-phase roadmap (Phases 0–9) with required test suites and build/evidence gates.
+4. **What I independently verified:** Verified `IMPLEMENTATION_BLUEPRINT.md` structure and `SUPERSEDED` markers on disk, confirmed prior documents remained byte-unchanged, and then independently implemented the codebase, executed `npm run lint`, `npm run build`, and `npm test` (`47` server tests + `21` client tests passing), and fixed edge-case bugs recorded in [`PROJECT_AUDIT.md`](PROJECT_AUDIT.md) and [`TESTING_REPORT.md`](TESTING_REPORT.md).
+5. **Final outcome:** Completed a blueprint-aligned, lint-clean, tested MERN application with all `68` automated tests and production build passing locally.
 
 ---
 
 ## 13. Known Limitations
 
+- **Single-Administrator Authentication Model:** Uses a single seeded administrator account (`role: admin`) with no public registration, multi-user workspaces, role-based access control, or unauthenticated public status pages (`StatusPagesPage` is an authenticated internal view).
 - **Single-Instance Scheduler Only:** Only one backend process can run with `SCHEDULER_ENABLED=true`. There is no distributed leader election, shard partitioning, or multi-instance scheduler coordination; deployments must perform single-instance cutovers to avoid duplicate check scheduling.
+- **Render Free-Tier Cold Starts (Staging):** The staging deployment (`render.yaml`, `plan: free`) sleeps during inactivity; initial requests after idle periods experience a `30`–`60` second cold start (observed as an initial `HTTP 503` loading response before booting cleanly) and pause background monitoring while spun down.
+- **Ephemeral In-Memory Demo Database:** `npm run demo` uses `mongodb-memory-server`, so all seeded monitors, session records, and `PingLog` check history live only in memory and reset whenever the demo process stops.
+- **Monitoring Frequency and Retention Restrictions:** Check intervals are bounded to `10`–`86400` seconds (with timeout strictly `< interval * 1000`), raw `PingLog` documents automatically expire after `35` days (`3024000` seconds), analytics queries are capped at `30` days, and latency stats report mean, success-only mean, and max rather than `p95`/`p99` percentiles or long-term rollups.
 - **`GET` and `HEAD` Probes Only:** Mutating HTTP methods (`POST`, `PUT`, `PATCH`, `DELETE`) are blocked behind `ENABLED_EXECUTION_METHODS` in MVP to prevent unintended side effects on third-party APIs.
-- **Single-Admin Access Model:** Public user registration, multi-tenant role management, and unauthenticated public status pages are not implemented (`StatusPagesPage` is an authenticated internal view).
 - **No External Alert Delivery:** Email, SMS, Slack, PagerDuty, and outgoing webhook notifications are not implemented in the backend; alerts are surfaced inside the dashboard UI and `/alerts` view.
-- **35-Day Retention Without Rollups or Percentiles:** Raw `PingLog` documents expire after `35` days, analytics queries are capped at `30` days, and latency metrics report average, success-only average, and max response times rather than `p95`/`p99` percentiles.
 - **Client-Side Search Scope:** Global header search and Overview filtering search across up to the first `100` loaded monitors (`MonitorsPage` supports full cursor pagination).
 - **Simulated Test Environments:** Automated `jsdom` client tests do not exercise real-browser WebGL GPU rendering or hardware `webglcontextlost`/`webglcontextrestored` events, and automated server tests use local `mongodb-memory-server` rather than live MongoDB Atlas / Render infrastructure.
-- **Hosting & Network Dependency:** Monitoring accuracy and availability depend on the host server's outbound network connectivity, DNS availability, and hosting tier behavior (for example, Render free-tier instances sleep after inactivity).
 
 ---
 
@@ -489,10 +560,11 @@ Pulsewatch/
 │   │   ├── utils/               # AppError factories, structured secret-redacting logger, cursor/Zod helpers
 │   │   └── validators/          # Monitor Zod schemas & If-Match version parser
 │   └── tests/                   # Server integration, SSRF, reliability, and regression test suites
-└── docs/                        # Architecture decisions, deployment/operations runbooks, and proxy configs
+└── docs/                        # Architecture decisions, deployment/operations runbooks, proxy configs, and screenshots
     ├── decisions.md             # Approved & deferred architecture decision register
     ├── deployment.md            # Production deployment & operations checklist
-    └── proxy/                   # Sample Nginx and Caddy reverse-proxy configurations
+    ├── proxy/                   # Sample Nginx and Caddy reverse-proxy configurations
+    └── screenshots/             # Captured UI screenshots (login, dashboard, monitors, form, detail, analytics, incidents, mobile)
 ```
 
 ---
